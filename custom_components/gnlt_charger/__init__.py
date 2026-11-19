@@ -10,6 +10,7 @@ by hand or with another app can be added with one click.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -106,6 +107,17 @@ def settings_from_entry(entry: ConfigEntry) -> ChargerSettings:
     )
 
 
+def _lock(hass: HomeAssistant) -> asyncio.Lock:
+    """One lock for creating and tearing down the shared data and server.
+
+    Home Assistant sets up all entries of an integration at the same time.
+    Without it, two entries both saw "no server yet" across the awaits and
+    both bound the port: the second got "address in use" and retried every
+    10 minutes forever (stand log 18.11.2026, entry 302512189048). Kept
+    under its own key: hass.data[DOMAIN] is dropped with the last entry."""
+    return hass.data.setdefault(f"{DOMAIN}_lock", asyncio.Lock())
+
+
 async def _domain_data(hass: HomeAssistant) -> DomainData:
     data: DomainData | None = hass.data.get(DOMAIN)
     if data is None:
@@ -163,6 +175,11 @@ async def async_ensure_server(hass: HomeAssistant, port: int) -> DomainData:
     The setup wizard needs it BEFORE the first entry exists: it waits for the
     freshly configured charger to connect.
     """
+    async with _lock(hass):
+        return await _ensure_server_locked(hass, port)
+
+
+async def _ensure_server_locked(hass: HomeAssistant, port: int) -> DomainData:
     data = await _domain_data(hass)
     if data.server is None:
         server = OcppServer(port, _charger_factory(hass, data), _announce_factory(hass, data))
@@ -178,22 +195,29 @@ def charger_for(hass: HomeAssistant, identity: str) -> Charger | None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool:
     port = int(entry.data.get(CONF_PORT, DEFAULT_PORT))
-    try:
-        data = await async_ensure_server(hass, port)
-    except OSError as err:
-        raise ConfigEntryNotReady(f"port {port} is busy: {err}") from err
+    # Read before the count below: a bad value fails setup, and Home Assistant
+    # never unloads an entry whose setup failed, so the count would stay up.
+    identity = entry.data[CONF_IDENTITY]
+    settings = settings_from_entry(entry)
+    async with _lock(hass):
+        try:
+            data = await _ensure_server_locked(hass, port)
+        except OSError as err:
+            raise ConfigEntryNotReady(f"port {port} is busy: {err}") from err
+        # Counted under the lock: an unload of the last other entry must not
+        # stop the server between our start check and this count.
+        data.entries += 1
     if data.server is not None and data.server.port != port:
         _LOGGER.warning(
             "charger %s is set to port %s, but the server already listens on %s",
-            entry.data[CONF_IDENTITY],
+            identity,
             port,
             data.server.port,
         )
 
-    charger = _charger_factory(hass, data)(entry.data[CONF_IDENTITY])
-    charger.adopt(settings_from_entry(entry))
+    charger = _charger_factory(hass, data)(identity)
+    charger.adopt(settings)
     entry.runtime_data = charger
-    data.entries += 1
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
@@ -243,15 +267,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> boo
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if not ok:
         return False
-    data: DomainData = hass.data[DOMAIN]
     entry.runtime_data.adopted = False
-    data.entries -= 1
-    if data.entries <= 0 and data.server is not None:
-        for charger in data.chargers.values():
-            await charger.shutdown()
-        await data.server.stop()
-        await data.store.async_save(data.stored)
-        hass.data.pop(DOMAIN, None)
+    async with _lock(hass):
+        data: DomainData = hass.data[DOMAIN]
+        data.entries -= 1
+        if data.entries <= 0 and data.server is not None:
+            for charger in data.chargers.values():
+                await charger.shutdown()
+            await data.server.stop()
+            await data.store.async_save(data.stored)
+            hass.data.pop(DOMAIN, None)
     return True
 
 
