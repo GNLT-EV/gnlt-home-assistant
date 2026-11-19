@@ -226,21 +226,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool
 
     entry.runtime_data = charger
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_options_updated))
-    entry.async_on_unload(notifications.watch(hass, charger, entry.title))
-    entry.async_on_unload(charger.add_listener(_device_info_updater(hass, entry, charger)))
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        entry.async_on_unload(entry.add_update_listener(_options_updated))
+        entry.async_on_unload(notifications.watch(hass, charger, entry.title))
+        entry.async_on_unload(charger.add_listener(_device_info_updater(hass, entry, charger)))
 
-    async def _tick(_now: Any) -> None:
-        # Schedule, and the day/month counters rolling over at local midnight
-        # even when no energy flows.
-        await charger.schedule_tick()
-        charger.roll_totals()
+        async def _tick(_now: Any) -> None:
+            # Schedule, and the day/month counters rolling over at local midnight
+            # even when no energy flows.
+            await charger.schedule_tick()
+            charger.roll_totals()
 
-    # At second 0 of every minute: the schedule is set in minutes, so the charge
-    # starts and stops within a second of the window's edge (every 30 s from
-    # Home Assistant's start it came up to 30 s late - blind test, 25.09.2026).
-    entry.async_on_unload(async_track_time_change(hass, _tick, second=0))
+        # At second 0 of every minute: the schedule is set in minutes, so the charge
+        # starts and stops within a second of the window's edge (every 30 s from
+        # Home Assistant's start it came up to 30 s late - blind test, 25.09.2026).
+        entry.async_on_unload(async_track_time_change(hass, _tick, second=0))
+    except BaseException:
+        # Home Assistant never unloads an entry whose setup failed: undo the
+        # count and the adopt, or the count stays up for good.
+        charger.adopted = False
+        async with _lock(hass):
+            data.entries -= 1
+        raise
     return True
 
 
@@ -284,14 +292,27 @@ async def async_unload_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> boo
             # kept aiohttp's cleanup waiting 60 s + 60 s with the lock held
             # (review 19.11.2026). Then close every socket still open, a copy
             # each pass: a late handshake adds itself to the dict.
-            stopping = asyncio.ensure_future(data.server.stop())
-            await asyncio.sleep(0)
-            while live := [c for c in data.chargers.values() if c.connected]:
-                for charger in live:
-                    await charger.shutdown()
-            await stopping
-            await data.store.async_save(data.stored)
-            hass.data.pop(DOMAIN, None)
+            try:
+                stopping = asyncio.ensure_future(data.server.stop())
+                await asyncio.sleep(0)
+                # Until the server has stopped: a handshake already in flight
+                # when the listener closed reaches its charger only later.
+                while True:
+                    live = [c for c in data.chargers.values() if c.connected]
+                    if not live and stopping.done():
+                        break
+                    for charger in live:
+                        await charger.shutdown()
+                    if not live:
+                        await asyncio.wait({stopping}, timeout=0.5)
+                await stopping
+                await data.store.async_save(data.stored)
+            finally:
+                # Also on a failure or a cancel: a stopped server left in the
+                # shared data was reused by the next setup, and no charger
+                # could connect until Home Assistant restarted.
+                data.server = None
+                hass.data.pop(DOMAIN, None)
     return True
 
 

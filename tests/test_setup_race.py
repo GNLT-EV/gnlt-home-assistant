@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import aiohttp
 import pytest
+from aiohttp import web
 
 import gnlt_charger as integ
 
@@ -143,16 +144,26 @@ def test_unload_last_entry_while_a_new_charger_connects():
 
     hass.config_entries = SimpleNamespace(async_unload_platforms=unload_platforms)
     DiskStore.disk = {}
-    data = integ.DomainData(store=DiskStore(hass, 1, "k"), stored={}, server=FakeServer(), entries=1)
+    server = FakeServer()
+    data = integ.DomainData(store=DiskStore(hass, 1, "k"), stored={}, server=server, entries=1)
     hass.data[integ.DOMAIN] = data
     connect = integ._charger_factory(hass, data)
+
+    class FakeWs:
+        closed = False
+
+        async def close(self, **kwargs):
+            self.closed = True
+
+    late_ws = FakeWs()
 
     class ClosingCharger:
         connected = True
 
         async def shutdown(self):
             await asyncio.sleep(0)  # ws.close() waits for the charger's answer
-            connect("NEW-CHARGER")  # what OcppServer._handle does on a connect
+            late = connect("NEW-CHARGER")  # what OcppServer._handle does on a connect
+            late._ws = late_ws  # ...and Charger.run() takes the socket: it is live
             self.connected = False
 
     data.chargers["A"] = ClosingCharger()
@@ -163,7 +174,8 @@ def test_unload_last_entry_while_a_new_charger_connects():
         return await integ.async_unload_entry(hass, entry)
 
     assert asyncio.run(main()) is True
-    assert data.server.stopped
+    assert late_ws.closed, "the charger that connected during the loop was left open"
+    assert server.stopped
     assert integ.DOMAIN not in hass.data
 
 
@@ -329,3 +341,128 @@ def test_two_setup_entries_at_once(monkeypatch):
     assert results == [True, True], f"a setup failed: {results!r}"
     assert data.entries == 2
     assert all(e.runtime_data is data.chargers[e.data[integ.CONF_IDENTITY]] for e in entries)
+
+
+def unload_stub():
+    async def unload_platforms(entry, platforms):
+        return True
+
+    return ha_stub(async_unload_platforms=unload_platforms)
+
+
+def run_unload_with_slow_handshake(monkeypatch, delay):
+    """The last entry unloads while a request is still in prepare() for
+    `delay` seconds when the listener closes."""
+    monkeypatch.setattr(integ, "Store", DiskStore)
+    DiskStore.disk = {}
+    own_prepare = web.WebSocketResponse.prepare
+    slow = {"on": False}
+
+    async def prepare(self, request):
+        if slow["on"]:
+            await asyncio.sleep(delay)
+        return await own_prepare(self, request)
+
+    monkeypatch.setattr(web.WebSocketResponse, "prepare", prepare)
+    hass = unload_stub()
+    port = free_port()
+    entry = SimpleNamespace(runtime_data=SimpleNamespace(adopted=True))
+
+    async def main():
+        data = await integ.async_ensure_server(hass, port)
+        data.entries = 1
+        session = aiohttp.ClientSession()
+        slow["on"] = True
+
+        async def late():
+            ws = await session.ws_connect(f"http://127.0.0.1:{port}/ocpp/NEW", protocols=("ocpp1.6",))
+            await ws.receive()
+
+        client = asyncio.ensure_future(late())
+        await asyncio.sleep(0.1)  # the request is in the handler, prepare() sleeps
+        started = time.monotonic()
+        try:
+            ok = await asyncio.wait_for(integ.async_unload_entry(hass, entry), 20)
+        finally:
+            client.cancel()
+            await session.close()
+        return ok, time.monotonic() - started
+
+    return asyncio.run(main())
+
+
+def test_unload_last_entry_with_late_handshake_real_server(monkeypatch):
+    """The request reaches Charger.run() after the last scan for open
+    sockets: it must still be closed, not left to aiohttp's shutdown timeout
+    (60 s + 60 s by default) with the setup lock held."""
+    ok, took = run_unload_with_slow_handshake(monkeypatch, 0.3)
+    assert ok is True
+    assert took < 3, f"unload took {took:.1f} s"
+
+
+def test_unload_last_entry_with_stuck_handshake_real_server(monkeypatch):
+    """A handler that never reaches a charger cannot be closed by us: only
+    the server's shutdown timeout bounds the unload (two phases of it)."""
+    ok, took = run_unload_with_slow_handshake(monkeypatch, 60)
+    assert ok is True
+    assert took < 12, f"unload took {took:.1f} s"
+
+
+class FailingSaveStore(DiskStore):
+    async def async_save(self, data):
+        raise OSError("disk full")
+
+
+def test_failed_last_unload_leaves_no_dead_server(monkeypatch):
+    """The save at the end of the last unload fails: the next setup must
+    start a new server, not reuse the stopped one."""
+    monkeypatch.setattr(integ, "Store", FailingSaveStore)
+    DiskStore.disk = {}
+    hass = unload_stub()
+    port = free_port()
+    entry = SimpleNamespace(runtime_data=SimpleNamespace(adopted=True))
+
+    async def main():
+        old = await integ.async_ensure_server(hass, port)
+        old.entries = 1
+        stopped = old.server
+        try:
+            await integ.async_unload_entry(hass, entry)
+        except OSError:
+            pass
+        monkeypatch.setattr(integ, "Store", DiskStore)
+        new = await integ.async_ensure_server(hass, port)
+        server = new.server
+        await server.stop()
+        return stopped, server
+
+    stopped, server = asyncio.run(main())
+    assert server is not stopped, "the next setup reused the stopped server"
+
+
+def test_setup_failing_after_the_count_undoes_it(monkeypatch):
+    """Platforms fail to set up after the entry was counted: Home Assistant
+    never unloads a failed entry, so the count and the adopt are undone."""
+    hass = setup_stubs(monkeypatch)
+    DiskStore.disk = {}
+
+    async def forward(entry, platforms):
+        raise RuntimeError("platform failed")
+
+    hass.config_entries.async_forward_entry_setups = forward
+    port = free_port()
+
+    async def main():
+        try:
+            await integ.async_setup_entry(hass, gnlt_entry("A", port))
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("setup did not fail")
+        data = hass.data[integ.DOMAIN]
+        await data.server.stop()
+        return data
+
+    data = asyncio.run(main())
+    assert data.entries == 0, f"failed setup left the count at {data.entries}"
+    assert data.chargers["A"].adopted is False
