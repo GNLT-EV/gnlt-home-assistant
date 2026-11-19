@@ -272,7 +272,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> boo
         data: DomainData = hass.data[DOMAIN]
         data.entries -= 1
         if data.entries <= 0 and data.server is not None:
-            for charger in data.chargers.values():
+            # A copy: the server still listens while each socket closes, and a
+            # charger connecting meanwhile adds itself to the dict ("dictionary
+            # changed size" left the server running). server.stop() closes it.
+            for charger in list(data.chargers.values()):
                 await charger.shutdown()
             await data.server.stop()
             await data.store.async_save(data.stored)
@@ -282,8 +285,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> boo
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Forget the stored counters of a removed charger."""
-    data: DomainData | None = hass.data.get(DOMAIN)
-    store: Store[dict[str, Any]] = data.store if data else Store(hass, STORAGE_VERSION, STORAGE_KEY)
-    stored = data.stored if data else ((await store.async_load()) or {})
-    stored.pop(entry.data.get(CONF_IDENTITY), None)
-    await store.async_save(stored)
+    # Under the lock: without it, an entry setting up meanwhile loaded the file
+    # before our save, kept the removed charger in its copy and wrote it back.
+    async with _lock(hass):
+        data: DomainData | None = hass.data.get(DOMAIN)
+        store: Store[dict[str, Any]] = data.store if data else Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        stored = data.stored if data else ((await store.async_load()) or {})
+        stored.pop(entry.data.get(CONF_IDENTITY), None)
+        await store.async_save(stored)
