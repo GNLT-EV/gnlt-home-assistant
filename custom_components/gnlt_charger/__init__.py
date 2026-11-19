@@ -134,6 +134,11 @@ def _charger_factory(hass: HomeAssistant, data: DomainData):
         if charger is None:
 
             def save(state: dict[str, Any], identity: str = identity) -> None:
+                # Only the charger registered now: one whose entry was removed
+                # may still be online and wrote its old counters back on its
+                # next message (review 19.11.2026).
+                if data.chargers.get(identity) is not charger:
+                    return
                 data.stored[identity] = state
                 data.store.async_delay_save(lambda: data.stored, 5)
 
@@ -204,6 +209,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool
             data = await _ensure_server_locked(hass, port)
         except OSError as err:
             raise ConfigEntryNotReady(f"port {port} is busy: {err}") from err
+        # Before the count: a stored record the charger cannot read fails setup
+        # here, and a failed entry is never unloaded, so it must not be counted.
+        charger = _charger_factory(hass, data)(identity)
+        charger.adopt(settings)
         # Counted under the lock: an unload of the last other entry must not
         # stop the server between our start check and this count.
         data.entries += 1
@@ -215,8 +224,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool
             data.server.port,
         )
 
-    charger = _charger_factory(hass, data)(identity)
-    charger.adopt(settings)
     entry.runtime_data = charger
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -272,12 +279,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> boo
         data: DomainData = hass.data[DOMAIN]
         data.entries -= 1
         if data.entries <= 0 and data.server is not None:
-            # A copy: the server still listens while each socket closes, and a
-            # charger connecting meanwhile adds itself to the dict ("dictionary
-            # changed size" left the server running). server.stop() closes it.
-            for charger in list(data.chargers.values()):
-                await charger.shutdown()
-            await data.server.stop()
+            # Stop listening first: its first step closes the listener. A
+            # charger that connected or reconnected while we closed sockets
+            # kept aiohttp's cleanup waiting 60 s + 60 s with the lock held
+            # (review 19.11.2026). Then close every socket still open, a copy
+            # each pass: a late handshake adds itself to the dict.
+            stopping = asyncio.ensure_future(data.server.stop())
+            await asyncio.sleep(0)
+            while live := [c for c in data.chargers.values() if c.connected]:
+                for charger in live:
+                    await charger.shutdown()
+            await stopping
             await data.store.async_save(data.stored)
             hass.data.pop(DOMAIN, None)
     return True
@@ -291,5 +303,11 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         data: DomainData | None = hass.data.get(DOMAIN)
         store: Store[dict[str, Any]] = data.store if data else Store(hass, STORAGE_VERSION, STORAGE_KEY)
         stored = data.stored if data else ((await store.async_load()) or {})
-        stored.pop(entry.data.get(CONF_IDENTITY), None)
+        identity = entry.data.get(CONF_IDENTITY)
+        stored.pop(identity, None)
+        # Other entries keep the server: a charger still online is dropped and
+        # its socket closed, so it comes back as a new, discovered charger.
+        charger = data.chargers.pop(identity, None) if data else None
+        if charger is not None:
+            await charger.shutdown()
         await store.async_save(stored)
