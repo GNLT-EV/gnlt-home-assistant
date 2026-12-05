@@ -9,6 +9,23 @@ bezpośrednio w Twojej sieci domowej, bez chmury.
 > Po podłączeniu do Home Assistanta ładowarka zniknie z aplikacji EV-Charger. Jak ją przywrócić – w sekcji
 > [Powrót do aplikacji EV-Charger](#powrót-do-aplikacji-ev-charger).
 
+## OCPP czy ModBus
+
+Ładowarka łączy się z Home Assistantem w jednym z dwóch trybów. Wybierz tryb przed dodaniem ładowarki.
+
+| | OCPP (zalecany) | ModBus TCP (beta) |
+|---|---|---|
+| Przełączanie między 1 a 3 fazami | nie | tak; w trakcie ładowania – oprogramowanie 3.1 lub nowsze |
+| Zatrzymanie ładowania | tak | oprogramowanie 3.1 lub nowsze |
+| Zarządzanie mocą i PV dla kilku ładowarek | nie | tak |
+| Konfiguracja przez Bluetooth | tak | nie, przez adres IP |
+| Ponowne uruchomienie, temperatura, wersja oprogramowania | tak | nie |
+
+Ładowarka pracuje w danej chwili tylko w jednym trybie. Aby przejść z OCPP na ModBus, wyłącz OCPP w ładowarce, ustaw
+**Load & communication** → ModBus TCP i dodaj ładowarkę ponownie w Home Assistant, wybierając ModBus TCP – zobacz
+[Tryb ModBus](#tryb-modbus). Aktualizacja integracji nie zmienia już dodanej ładowarki: ładowarka dodana przez OCPP
+pozostaje w trybie OCPP i przełączanie faz nie będzie w niej dostępne.
+
 ## Funkcje
 
 - Uruchamianie i zatrzymywanie ładowania, limit prądu (można go zmieniać także w trakcie ładowania)
@@ -169,8 +186,8 @@ i przełącza między 1 a 3 fazami.
 
 1. Połącz ładowarkę z Wi-Fi (2,4 GHz) w aplikacji ładowarki przez Bluetooth – przed włączeniem ModBus. Zarezerwuj jej
    adres IP w routerze. ModBus TCP działa tylko przez Wi-Fi i nie działa razem z EM3-Box.
-2. Menu ładowarki **Load & communication**: równoważenie obciążenia włączone, tryb komunikacji **ModBus TCP**. OCPP
-   i ModBus wykluczają się wzajemnie: ładowarka pracuje w danej chwili tylko w jednym z tych trybów.
+2. Menu ładowarki **Wi-Fi**: **OCPP** wyłączone. Menu **Load & communication**: równoważenie obciążenia włączone, tryb
+   komunikacji **ModBus TCP**. OCPP i ModBus wykluczają się wzajemnie: ładowarka pracuje w danej chwili tylko w jednym z tych trybów.
 3. Menu **Current adjustment** ustawione na maksimum: ładowarka stosuje niższą z dwóch wartości – tę albo limit
    ustawiony w Home Assistant.
 4. Menu **Charge mode**: wyłącz Plug & charge, jeśli to Home Assistant ma decydować, kiedy ładować (fabrycznie jest
@@ -211,7 +228,7 @@ odczytuje ładowarkę”.
 
 **Przełączanie między OCPP a ModBus.** Jedna ładowarka może mieć dwa wpisy: wpis OCPP i wpis ModBus. Działa ten wpis,
 którego tryb jest aktywny w ładowarce; drugi pokazuje ładowarkę jako niepołączoną. Aby przełączyć, zmień tryb w menu
-ładowarki: dla ModBus – **Load & communication** → ModBus TCP; dla OCPP – wyłącz tam ModBus TCP i włącz **OCPP**
+ładowarki: dla ModBus – wyłącz **OCPP** w menu **Wi-Fi** i wybierz **Load & communication** → ModBus TCP; dla OCPP – wyłącz tam ModBus TCP i włącz **OCPP**
 w menu **Wi-Fi**. Nieużywany wpis możesz wyłączyć. W panelu „Energia” używaj tylko jednego czujnika **Energia
 całkowita (HA)**.
 

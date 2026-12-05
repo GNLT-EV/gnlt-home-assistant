@@ -9,6 +9,23 @@ directly in your home network, without a cloud.
 > After you connect it to Home Assistant, the charger disappears from the EV-Charger app. How to bring it back — see
 > [Back to the EV-Charger app](#back-to-the-ev-charger-app).
 
+## OCPP or ModBus
+
+The charger connects to Home Assistant in one of two modes. Choose the mode before you add the charger.
+
+| | OCPP (recommended) | ModBus TCP (beta) |
+|---|---|---|
+| Switching between 1 and 3 phases | no | yes; while charging — firmware 3.1 or newer |
+| Stopping a charge | yes | firmware 3.1 or newer |
+| Load management and PV for several chargers | no | yes |
+| Set-up over Bluetooth | yes | no, by IP address |
+| Restart, temperature, firmware version | yes | no |
+
+The charger works in one mode at a time. To move from OCPP to ModBus, switch OCPP off on the charger, set **Load & communication** →
+ModBus TCP and add the charger in Home Assistant again, choosing ModBus TCP — see [ModBus mode](#modbus-mode). Updating the
+integration does not change a charger that is already added: a charger added over OCPP stays in OCPP mode and gets no phase
+switching.
+
 ## Features
 
 - Start and stop charging, current limit (can be changed during charging)
@@ -167,8 +184,8 @@ switches between 1 and 3 phases.
 
 1. Connect the charger to Wi-Fi (2.4 GHz) with the charger app over Bluetooth, before switching ModBus on. Reserve its
    IP address in the router. ModBus TCP works only over Wi-Fi, not with the EM3-Box.
-2. Charger menu **Load & communication**: load balancing on, communication mode **ModBus TCP**. OCPP and ModBus
-   exclude each other: the charger works in one of the two modes at a time.
+2. Charger menu **Wi-Fi**: **OCPP** off. Menu **Load & communication**: load balancing on, communication mode
+   **ModBus TCP**. OCPP and ModBus exclude each other: the charger works in one of the two modes at a time.
 3. Menu **Current adjustment** at the maximum: the charger uses the lower of this value and the limit from Home
    Assistant.
 4. Menu **Charge mode**: switch Plug & charge off if Home Assistant should decide when to charge (it is on from the
@@ -207,7 +224,8 @@ seconds".
 
 **Switching between OCPP and ModBus.** One charger can have two entries: an OCPP entry and a ModBus entry. The entry
 whose mode is active on the charger works; the other one shows the charger as not connected. To switch, change the
-mode in the charger menu: for ModBus — **Load & communication** → ModBus TCP; for OCPP — switch ModBus TCP off there and
+mode in the charger menu: for ModBus — switch **OCPP** off in the **Wi-Fi** menu and choose **Load & communication** →
+ModBus TCP; for OCPP — switch ModBus TCP off there and
 switch **OCPP** on in the **Wi-Fi** menu. You may disable the entry you do not use. In the Energy dashboard use only one **Energy total (HA)** sensor.
 
 **Good to know (ModBus)**
