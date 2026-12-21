@@ -5,7 +5,7 @@ options forms that edit them."""
 import asyncio
 import tempfile
 from datetime import datetime, timedelta
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -137,6 +137,7 @@ class FakeHass:
     def __init__(self):
         self.states = States()
         self.data = {}
+        self.config = SimpleNamespace(currency="PLN")
 
 
 def test_price_sensor_wins_and_keeps_its_last_good_value():
@@ -156,48 +157,92 @@ def test_price_sensor_wins_and_keeps_its_last_good_value():
     assert again.price_at(now) == pytest.approx(-0.04)
 
 
-@pytest.mark.parametrize("unit,minor", [("gr/kWh", True), ("c/kWh", True), ("öre/kWh", True), ("ct/kWh", True),
-                                        ("¢/kWh", True), ("Rp./kWh", True), ("snt/kWh", True), ("c€/kWh", True),
-                                        ("EUR cent/kWh", True), ("kop./kWh", True),
-                                        ("PLN/kWh", False), ("€/kWh", False), ("EUR/MWh", False), (None, False),
-                                        ("P/kWh", False)])  # P: Botswana pula, a main unit
-def test_minor_currency_units_are_recognised(unit, minor):
-    from gnlt_charger.pricing import minor_unit
+# (value, unit, currency of Home Assistant, price of 1 kWh or None = not taken)
+UNITS = [
+    ("0.62", "PLN/kWh", "PLN", 0.62),
+    ("0.62", "zł/kWh", "PLN", 0.62),
+    ("620", "PLN/MWh", "PLN", 0.62),
+    ("620", "PLN/MWh (brutto)", "PLN", 0.62),
+    ("0.62", "PLN/kWh netto", "PLN", 0.62),
+    ("0.00062", "PLN/Wh", "PLN", 0.62),
+    ("62", "gr/kWh", "PLN", 0.62),
+    ("62", "gr./kWh", "PLN", 0.62),
+    ("62", "groszy/kWh", "PLN", 0.62),
+    ("62", "grosze/kWh", "PLN", 0.62),
+    ("0.62", None, "PLN", 0.62),  # an input_number without a unit
+    ("0.62", "", "PLN", 0.62),
+    ("0.25", "EUR/kWh", "EUR", 0.25),
+    ("0.25", "€/kWh", "EUR", 0.25),
+    ("0.25", "EUR/kWh incl. VAT", "EUR", 0.25),
+    ("25", "ct/kWh", "EUR", 0.25),
+    ("25", "c/kWh", "EUR", 0.25),
+    ("25", "€ct/kWh", "EUR", 0.25),
+    ("25", "EURct/kWh", "EUR", 0.25),
+    ("25", "€c/kWh", "EUR", 0.25),
+    ("25", "c€/kWh", "EUR", 0.25),
+    ("25", "snt/kWh", "EUR", 0.25),
+    ("250", "EUR/MWh", "EUR", 0.25),
+    ("1.5", "SEK/kWh", "SEK", 1.5),
+    ("1.5", "kr/kWh", "SEK", 1.5),
+    ("150", "öre/kWh", "SEK", 1.5),
+    ("150", "øre/kWh", "NOK", 1.5),
+    ("25", "p/kWh", "GBP", 0.25),  # pence
+    ("25", "P/kWh", "GBP", 0.25),
+    ("0.25", "£/kWh", "GBP", 0.25),
+    ("25", "¢/kWh", "USD", 0.25),
+    ("0.25", "$/kWh", "USD", 0.25),
+    ("25", "Rp./kWh", "CHF", 0.25),
+    ("25", "Rappen/kWh", "CHF", 0.25),
+    ("6", "Kč/kWh", "CZK", 6.0),
+    ("600", "hal./kWh", "CZK", 6.0),
+    ("70", "Ft/kWh", "HUF", 70.0),
+    ("1.2", "lei/kWh", "RON", 1.2),
+    ("120", "bani/kWh", "RON", 1.2),
+    ("0.3", "лв/kWh", "BGN", 0.3),
+    ("30", "ст./kWh", "BGN", 0.3),
+    ("5", "руб/кВт·ч", "RUB", 5.0),
+    ("500", "коп./кВт·ч", "RUB", 5.0),
+    ("4.3", "грн/kWh", "UAH", 4.3),
+    ("30", "JPY/kWh", "JPY", 30.0),
+    # not a price of energy in the currency of Home Assistant: never taken
+    ("37.5", "PLN", "PLN", None),  # money
+    ("21.4", "°C", "PLN", None),
+    ("1234", "kWh", "PLN", None),  # an energy meter
+    ("12", "%", "PLN", None),
+    ("0.25", "EUR/kWh", "PLN", None),  # another currency
+    ("0.25", "€/kWh", "PLN", None),
+    ("25", "ct/kWh", "PLN", None),
+    ("1.5", "P/kWh", "BWP", 1.5),  # Botswana pula
+    ("25", "p/kWh", "PLN", None),
+    ("0.62", "PLN per kWh", "PLN", None),
+    ("0.62", "xyz/kWh", "PLN", None),
+]
 
-    assert minor_unit(unit) is minor
 
-
-def test_price_in_minor_units_is_read_in_main_units():
-    # the form refuses such a sensor, but its unit can change later or be unknown at saving
-    hass = FakeHass()
-    tariff = bind(hass, tariff_from_options({"price": 1.0, "price_entity": "sensor.spot"}))
-    now = datetime.now(WAW)
-    hass.states["sensor.spot"] = State("55", "gr/kWh")
-    assert tariff.price_at(now) == pytest.approx(0.55)
-    hass.states["sensor.spot"] = State("8.2", "ct/kWh")
-    assert tariff.price_at(now) == pytest.approx(0.082)
-
-
-@pytest.mark.parametrize(
-    "value,unit,price",
-    [
-        ("0.62", "PLN/kWh", 0.62),
-        ("620", "PLN/MWh (brutto)", 0.62),
-        ("0.00062", "PLN/Wh", 0.62),
-        ("62", "коп/kWh", 0.62),
-        ("0.62", None, 0.62),  # an input_number without a unit
-        ("37.5", "PLN", None),  # money, not a price of energy
-        ("21.4", "°C", None),
-        ("1234", "kWh", None),  # an energy meter
-    ],
-)
-def test_only_a_price_per_energy_is_read(value, unit, price):
+@pytest.mark.parametrize("value,unit,currency,price", UNITS)
+def test_price_from_a_sensor_in_any_unit(value, unit, currency, price):
     from gnlt_charger.pricing import sensor_price
 
     hass = FakeHass()
+    hass.config.currency = currency
     hass.states["sensor.x"] = State(value, unit)
     got = sensor_price(hass, "sensor.x")
     assert got == (None if price is None else pytest.approx(price))
+
+
+def test_a_sensor_turned_to_a_wrong_unit_stops_being_used():
+    # not the last good value forever: own prices apply until the unit is right again
+    hass = FakeHass()
+    tariff = bind(hass, tariff_from_options({"price": 1.0, "price_entity": "sensor.spot"}))
+    now = datetime.now(WAW)
+    hass.states["sensor.spot"] = State("0.62", "PLN/kWh")
+    assert tariff.price_at(now) == 0.62
+    hass.states["sensor.spot"] = State("0.25", "EUR/kWh")
+    assert tariff.price_at(now) == 1.0
+    hass.states["sensor.spot"] = State("unavailable")
+    assert tariff.price_at(now) == 1.0
+    hass.states["sensor.spot"] = State("55", "gr/kWh")
+    assert tariff.price_at(now) == pytest.approx(0.55)
 
 
 @pytest.mark.parametrize("price", [0.0, 0.62, 36.5, 250.0, 1500.0])
@@ -279,26 +324,27 @@ def test_entry_of_0_2_11_is_migrated_once():
     run(go())
 
 
-def test_price_form_refuses_a_sensor_that_is_not_a_price_per_energy():
+def test_price_form_refuses_a_sensor_that_is_not_a_price_of_energy_in_ha_currency():
     async def go():
         hass = await make_hass()
         entry = add_entry(hass, {"price": 1.2})
         for eid, value, unit in (("sensor.cost_today", "37.5", "PLN"), ("sensor.temp", "21.4", "°C"),
-                                 ("sensor.energy", "1234", "kWh")):
+                                 ("sensor.energy", "1234", "kWh"), ("sensor.eur", "0.25", "EUR/kWh")):
             hass.states.async_set(eid, value, {"unit_of_measurement": unit})
             result = await options_flow(hass, entry).async_step_price({"price": 1.2, "price_entity": eid})
-            assert result["errors"] == {"price_entity": "price_not_per_energy"}, eid
+            assert result["errors"] == {"price_entity": "price_unit"}, eid
             assert result["description_placeholders"]["unit"] == unit
         assert "price_entity" not in entry.options
-        hass.states.async_set("sensor.spot", "0.6", {"unit_of_measurement": "PLN/kWh"})
-        result = await options_flow(hass, entry).async_step_price({"price": 1.2, "price_entity": "sensor.spot"})
-        assert result["type"] == "create_entry"
+        for unit in ("PLN/kWh", "gr/kWh", "zł/MWh"):
+            hass.states.async_set("sensor.spot", "0.6", {"unit_of_measurement": unit})
+            result = await options_flow(hass, entry).async_step_price({"price": 1.2, "price_entity": "sensor.spot"})
+            assert result["type"] == "create_entry", unit
         await hass.async_stop(force=True)
 
     run(go())
 
 
-def test_price_form_refuses_and_hides_sensors_of_this_integration():
+def test_price_form_hides_sensors_of_this_integration():
     # our own "Current price" as the source would freeze the price at one value
     async def go():
         from homeassistant.helpers import entity_registry as er
@@ -307,10 +353,6 @@ def test_price_form_refuses_and_hides_sensors_of_this_integration():
         entry = add_entry(hass, {"price": 1.2})
         reg = er.async_get(hass)
         own = reg.async_get_or_create("sensor", integ.DOMAIN, "302512189048_price_now", config_entry=entry)
-        hass.states.async_set(own.entity_id, "1.2", {"unit_of_measurement": "PLN/kWh"})
-        result = await options_flow(hass, entry).async_step_price({"price": 1.2, "price_entity": own.entity_id})
-        assert result["errors"] == {"price_entity": "price_own_sensor"}
-        assert "price_entity" not in entry.options
         result = await options_flow(hass, entry).async_step_price()
         picker = next(v for k, v in result["data_schema"].schema.items() if k == "price_entity")
         assert own.entity_id in picker.config["exclude_entities"]
@@ -361,11 +403,11 @@ def test_options_menu_and_periods_forms():
         assert "workday_entity" not in entry.options
         assert entry.options["price_periods"]  # untouched
 
-        # a price in cents is refused; a day-off period keeps its Workday sensor
-        hass.states.async_set("sensor.spot", "55", {"unit_of_measurement": "gr/kWh"})
+        # a price in another currency is refused; a day-off period keeps its Workday sensor
+        hass.states.async_set("sensor.spot", "0.25", {"unit_of_measurement": "EUR/kWh"})
         result = await options_flow(hass, entry).async_step_price({"price": 1.3, "price_entity": "sensor.spot"})
-        assert result["errors"] == {"price_entity": "price_minor_unit"}
-        assert result["description_placeholders"]["unit"] == "gr/kWh"
+        assert result["errors"] == {"price_entity": "price_unit"}
+        assert result["description_placeholders"]["unit"] == "EUR/kWh"
         assert "price_entity" not in entry.options
         await options_flow(hass, entry).async_step_price({"price": 1.3, "workday_entity": "binary_sensor.workday"})
         flow = options_flow(hass, entry)

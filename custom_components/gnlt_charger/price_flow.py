@@ -38,7 +38,7 @@ from .const import (
     DOMAIN,
 )
 from .logic import DAY_OFF, PERIOD_DAYS, WEEKDAYS, periods_clash
-from .pricing import hhmm, minor_unit, period_from_option, price_factor
+from .pricing import hhmm, period_from_option, price_factor
 
 # No upper limit: a kWh costs under 1 in EUR or PLN, tens to thousands in HUF, JPY, KRW, IDR.
 PRICE_BOX = NumberSelector(NumberSelectorConfig(min=0, step="any", mode=NumberSelectorMode.BOX))
@@ -104,19 +104,12 @@ class PriceOptionsMixin(OptionsFlow):
     async def async_step_price(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         placeholders = {"currency": self.hass.config.currency, "unit": ""}
-        # Our own sensors are not a source: "Current price" would freeze the price.
-        own = sorted(e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN)
         if user_input is not None:
             drop = tuple(k for k in (CONF_PRICE_ENTITY, CONF_WORKDAY_ENTITY) if not user_input.get(k))
             sensor = self.hass.states.get(user_input.get(CONF_PRICE_ENTITY) or "")
             unit = sensor.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if sensor else None
-            if user_input.get(CONF_PRICE_ENTITY) in own:
-                errors[CONF_PRICE_ENTITY] = "price_own_sensor"
-            elif sensor and price_factor(unit) is None:
-                errors[CONF_PRICE_ENTITY] = "price_not_per_energy"
-                placeholders["unit"] = str(unit)
-            elif minor_unit(unit):
-                errors[CONF_PRICE_ENTITY] = "price_minor_unit"
+            if sensor and price_factor(unit, self.hass.config.currency) is None:
+                errors[CONF_PRICE_ENTITY] = "price_unit"
                 placeholders["unit"] = str(unit)
             if CONF_WORKDAY_ENTITY in drop and any(DAY_OFF in p.get(DAYS, ()) for p in self._periods()):
                 errors[CONF_WORKDAY_ENTITY] = "workday_in_use"
@@ -124,6 +117,8 @@ class PriceOptionsMixin(OptionsFlow):
                 self._save({k: v for k, v in user_input.items() if k not in drop}, drop)
                 return self.async_create_entry(data=self.config_entry.options)
         current = {**self._opts(), **(user_input or {})}
+        # Our own sensors are not a source: "Current price" would freeze the price.
+        own = sorted(e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN)
         return self.async_show_form(
             step_id="price",
             data_schema=vol.Schema(
