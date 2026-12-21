@@ -329,8 +329,6 @@ class Charger:
         return lambda: self._listeners.remove(cb) if cb in self._listeners else None
 
     def _notify(self) -> None:
-        # Every notify writes "Current price" of this moment: refresh_price compares with it.
-        self._shown_price = self.price_now() if self.tariff_set else None
         for cb in list(self._listeners):
             try:
                 cb()
@@ -888,11 +886,10 @@ class Charger:
         return self.settings.tariff.price_at(self._local(_now()))
 
     def refresh_price(self) -> None:
-        """Every minute: "Current price" follows a price period that begins or
-        a price sensor that changes even when the charger sends nothing."""
-        price = self.price_now() if self.tariff_set else None
-        if price != getattr(self, "_shown_price", None):
-            self._notify()
+        """"Current price" written again: a price period began, or the price or
+        Workday sensor changed, while the charger sends nothing. Home Assistant
+        records only what changed."""
+        self._notify()
 
     def next_scheduled_start(self) -> datetime | None:
         return self.settings.schedule.next_start(self._local(_now()))

@@ -54,6 +54,7 @@ from ..const import (
     DOMAIN,
     PLATFORMS,
 )
+from ..pricing import watch_inputs
 from ..protocol import preset_max_current, preset_phases
 from . import const as C
 from .client import ModbusClient, ModbusError
@@ -403,13 +404,8 @@ async def async_setup_modbus_entry(hass: HomeAssistant, entry: ConfigEntry) -> b
 
         entry.async_on_unload(async_track_time_change(hass, _tick, second=0))
 
-        # Entities again at second 5: the Workday sensor writes the new day at
-        # 00:00:00, the same instant as the tick above - "Current price" reads after it.
-        @callback
-        def _price_tick(_now: Any) -> None:
-            runtime.async_update()
-
-        entry.async_on_unload(async_track_time_change(hass, _price_tick, second=5))
+        # "Current price" follows the price and Workday sensors at once.
+        entry.async_on_unload(watch_inputs(hass, lambda: runtime.meter.tariff, runtime.async_update))
 
         async def _on_stop(_event: Event) -> None:
             # HA stops without unloading entries: close the socket and save

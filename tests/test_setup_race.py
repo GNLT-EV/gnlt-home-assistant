@@ -282,6 +282,7 @@ def setup_stubs(monkeypatch):
     monkeypatch.setattr(integ, "Store", DiskStore)
     monkeypatch.setattr(integ.notifications, "watch", lambda *a, **k: (lambda: None))
     monkeypatch.setattr(integ, "async_track_time_change", lambda *a, **k: (lambda: None))
+    monkeypatch.setattr(integ, "watch_inputs", lambda *a, **k: (lambda: None))
 
     async def forward(entry, platforms):
         return None

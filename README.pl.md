@@ -290,9 +290,9 @@ Ceny podaje się za 1 kWh, w walucie ustawionej w Home Assistancie.
   sekcji **Cena energii elektrycznej**; w dni, które oznacza jako wolne, pierwszeństwo mają okresy z opcją „Dni wolne”.
 - **Cena z czujnika** – jeśli Home Assistant ma już bieżącą cenę (integracja Twojego sprzedawcy energii, ceny giełdowe
   lub własny szablon), wybierz ten czujnik; cena jest wtedy pobierana z niego. Dopóki czujnik nie ma jeszcze wartości (np. tuż po ponownym
-  uruchomieniu), obowiązują cena podstawowa i okresy. Czujnik musi podawać cenę energii w walucie ustawionej w Home Assistancie: za kWh,
-  MWh lub Wh, w tej walucie lub w jej setnych częściach (np. PLN/kWh, zł/MWh, gr/kWh). Czujnik w innej jednostce lub
-  walucie zostanie odrzucony przy wyborze.
+  uruchomieniu), obowiązują cena podstawowa i okresy. Czujnik musi podawać cenę za kWh, MWh lub Wh w walucie
+  ustawionej w Home Assistancie (np. PLN/kWh, zł/kWh, PLN/MWh), tak jak wymaga tego panel Energia. Czujnik podający cenę
+  w groszach, w innej walucie lub jednostce zostanie odrzucony przy wyborze; można go przeliczyć czujnikiem szablonu.
 - Każda porcja energii jest rozliczana według ceny z chwili, w której została dostarczona: ładowanie, które przechodzi
   z jednego okresu w drugi, jest rozliczane według obu cen.
 

@@ -342,7 +342,7 @@
       "period_no_days": "Wybierz co najmniej jeden dzień.",
       "period_no_workday": "„Dni wolne” wymagają czujnika Workday: najpierw wybierz go w sekcji „Cena energii elektrycznej”.",
       "period_clash": "Pokrywa się z okresem o innej cenie: {other}. Zmień godziny lub dni.",
-      "price_unit": "Czujnik podaje wartość w „{unit}”. Potrzebna jest cena energii w {currency}, np. {currency}/kWh (także za MWh lub Wh albo w setnych częściach {currency}): ustaw tę jednostkę w integracji z cenami lub użyj czujnika szablonu.",
+      "price_unit": "Czujnik podaje wartość w „{unit}”. Potrzebna jest cena za kWh (albo MWh, Wh) w {currency}, np. {currency}/kWh: ustaw tę jednostkę w integracji z cenami lub przelicz ją czujnikiem szablonu.",
       "workday_in_use": "Z tego czujnika korzystają okresy cenowe z opcją „Dni wolne”: najpierw je zmień lub usuń."
     }
   },
