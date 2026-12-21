@@ -9,13 +9,18 @@ from __future__ import annotations
 
 import logging
 import math
-import re
-from collections.abc import Mapping
-from datetime import date, datetime, timedelta
+from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any
 
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    EVENT_STATE_CHANGED,
+    STATE_OFF,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 
 from .const import (
     CONF_PRICE,
@@ -94,152 +99,102 @@ def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-# A price from a sensor is taken only when its unit is surely a price of
-# energy in the currency of Home Assistant: "PLN/kWh", "zł/MWh", "gr/kWh",
-# "EUR/kWh incl. VAT", no unit at all (an input_number: per kWh). Anything
-# else - money, °C, kWh, another currency, a spelling not known here - is
-# never read as a price: the options form refuses it with its unit shown.
-# Names are written lower-case, without spaces and a final dot.
-_CENTS = ("c", "ct", "cts", "cent", "cents", "¢")
-CURRENCY_NAMES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    # code: (names of the currency, names of its hundredth)
-    "EUR": (("€", "euro"), _CENTS + ("€ct", "eurct", "€c", "c€", "eurocent", "eurocents", "eurcent", "snt")),
-    "PLN": (("zł", "zl"), ("gr", "grosz", "groszy", "grosze")),
-    "GBP": (("£",), ("p", "pence", "penny")),
-    "SEK": (("kr",), ("öre", "ore")),
-    "NOK": (("kr",), ("øre", "ore")),  # not "öre": that is the Swedish one
-    "DKK": (("kr",), ("øre", "ore")),
-    "ISK": (("kr",), ()),
-    "CZK": (("kč", "kc"), ("hal", "haléř", "haléřů", "haler")),
-    "HUF": (("ft",), ("fillér",)),
-    "RON": (("lei", "leu"), ("bani", "ban")),
-    "BGN": (("лв", "lv"), ("ст", "стотинки", "st")),
-    "CHF": (("fr", "sfr"), ("rp", "rappen") + _CENTS),
-    "USD": (("$",), _CENTS),
-    "CAD": (("$",), _CENTS),
-    "AUD": (("$",), _CENTS),
-    "NZD": (("$",), _CENTS),
-    "BWP": (("p",), ("t", "thebe")),
-    "UAH": (("₴", "грн"), ("коп",)),
-    "RUB": (("₽", "руб", "р"), ("коп",)),
-    "BYN": (("руб", "br"), ("коп",)),
+# A price from a sensor - the rule of Home Assistant's Energy dashboard
+# (a price per Wh, kWh or MWh), plus one check Energy does not make: the
+# money is the currency of Home Assistant, by its code or its sign.
+# "PLN/kWh", "zł/kWh", "EUR/MWh", "€/kWh", no unit (an input_number: per kWh).
+# Anything else - cents, another currency, money, °C - is refused in the
+# options form with the unit shown, and never read as a price.
+CURRENCY_SIGNS: dict[str, tuple[str, ...]] = {
+    "EUR": ("€",), "GBP": ("£",), "USD": ("$",), "CAD": ("$",), "AUD": ("$",), "NZD": ("$",),
+    "PLN": ("zł",), "SEK": ("kr",), "NOK": ("kr",), "DKK": ("kr",), "CZK": ("kč",), "HUF": ("ft",),
+    "RON": ("lei",), "BGN": ("лв",), "CHF": ("fr.",), "JPY": ("¥",), "UAH": ("₴",),
 }
-# After the slash: the energy, then nothing, a note in brackets or words of
-# tax only - "/kWh", "/MWh (spot)", "/kWh incl. VAT", "/кВт·ч". Anything else
-# ("/kWh/h", "/kWh per day") is not surely a price of energy.
-_ENERGY = re.compile(r"(kwh|mwh|wh|квт[·⋅]?ч|мвт[·⋅]?ч|вт[·⋅]?ч)(.*)")
-_PER = {"kwh": 1.0, "mwh": 0.001, "wh": 1000.0, "квт": 1.0, "мвт": 0.001, "вт": 1000.0}
-_TAX_WORDS = frozenset(
-    "netto brutto net gross incl excl inkl exkl vat moms mwst btw tva iva dph áfa afa ust gst tax"
-    " z bez ндс пдв с без".split()
-)
-_NOTE = re.compile(r"\([^()/]*\)")
-_SEPARATORS = re.compile(r"[\s.,+\-]+")
-
-
-def _per_energy(energy: str) -> float | None:
-    found = _ENERGY.fullmatch(energy)
-    if found is None:
-        return None
-    name, rest = found.groups()
-    rest = rest.strip()
-    if rest and not _NOTE.fullmatch(rest):
-        words = [w for w in _SEPARATORS.split(rest) if w]
-        if not words or any(w not in _TAX_WORDS for w in words):
-            return None
-    return _PER[re.sub(r"[·⋅]?ч$", "", name)]
+_PER_ENERGY = {"wh": 1000.0, "kwh": 1.0, "mwh": 0.001}
 
 
 def price_factor(unit: str | None, currency: str | None) -> float | None:
     """What turns a sensor's value into the price of 1 kWh in ``currency``;
-    None when the unit is not surely that."""
-    raw = " ".join(str(unit or "").split())  # any spaces, tabs, no-break spaces
-    if not raw:
+    None when the unit is not that."""
+    text = "".join(str(unit or "").split()).lower()
+    if not text:
         return 1.0
-    money, slash, energy = raw.partition("/")
-    if not slash or not currency:
+    money, _, energy = text.partition("/")
+    code = (currency or "").lower()
+    if not code or money not in (code, *CURRENCY_SIGNS.get(code.upper(), ())):
         return None
-    per = _per_energy(energy.strip().lower())
-    if per is None:
-        return None
-    money = money.replace(" ", "").rstrip(".")
-    code = currency.upper()
-    # Finance spelling of a hundredth: the code with its last letter small ("GBp"), or GBX.
-    if len(money) == len(code) == 3 and money[:2] == code[:2] and money[2] == code[2].lower() != code[2]:
-        return per / 100
-    if (code, money) == ("GBP", "GBX"):
-        return per / 100
-    money = money.lower()
-    names, hundredths = CURRENCY_NAMES.get(code, ((), ()))
-    if money in (code.lower(), *names):
-        return per
-    if money in hundredths:
-        return per / 100
-    return None
-
-
-def _sensor(hass: HomeAssistant, entity_id: str) -> tuple[bool, float | None]:
-    """(the sensor shows a number, the price of 1 kWh it gives or None)."""
-    state = hass.states.get(entity_id)
-    if state is None:
-        return False, None
-    try:
-        value = float(state.state)
-    except ValueError:
-        return False, None
-    if not math.isfinite(value):
-        return False, None
-    factor = price_factor(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT), hass.config.currency)
-    return True, None if factor is None else value * factor
+    return _PER_ENERGY.get(energy)
 
 
 def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
     """Price of 1 kWh from a sensor (spot prices, a supplier, a template, an
-    input_number); None without a number or with a unit not surely a price
-    of energy in the currency of Home Assistant. Negative prices are real."""
-    return _sensor(hass, entity_id)[1]
+    input_number); None without a finite number or with a unit that is not a
+    price of energy in the currency of Home Assistant. Negative prices are real."""
+    state = hass.states.get(entity_id)
+    if state is None:
+        return None
+    try:
+        value = float(state.state)
+    except ValueError:
+        return None
+    factor = price_factor(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT), hass.config.currency)
+    if factor is None or not math.isfinite(value):
+        return None
+    return value * factor
 
 
 def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
-    """The sensors read at the moment of every priced portion of energy.
+    """The sensors, read at the moment of every priced portion of energy.
 
-    * Price sensor without a value (unknown after a restart, a broken
-      integration): its last good value, kept across changes of the options;
-      none yet, or a number in a wrong unit - the base price and the periods.
-    * Workday sensor: it tells about the day it was last written (today,
-      once Workday has updated at midnight), so every day it was seen is
-      remembered - a late final reading of the charge is priced by its own day
-      (not across a restart of Home Assistant: then a weekday).
+    * Price sensor unavailable for a while: its last good value, kept across
+      changes of the options; none yet, or a number in a wrong unit - the base
+      price and the periods. Logged once each time.
+    * Workday sensor "off" - a day off; anything else - a working day.
     """
     if not tariff.price_entity and not tariff.workday_entity:
         return None
     memory: dict[str, Any] = hass.data.setdefault(f"{DOMAIN}_live_prices", {})
-    days_off: dict[date, bool] = memory.setdefault(f"days_off:{tariff.workday_entity}", {})
 
-    def inputs(local: datetime) -> tuple[float | None, bool]:
+    def inputs(_local: datetime) -> tuple[float | None, bool]:
         price = None
         if tariff.price_entity:
-            number, value = _sensor(hass, tariff.price_entity)
+            value = sensor_price(hass, tariff.price_entity)
+            state = hass.states.get(tariff.price_entity)
             if value is not None:
                 memory[tariff.price_entity] = value
-            elif number:  # a number in a wrong unit: not that price any more
-                memory.pop(tariff.price_entity, None)
+                memory.pop(f"warned:{tariff.price_entity}", None)
+            elif state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                memory.pop(tariff.price_entity, None)  # a value in a wrong unit: not that price any more
+            if value is None and not memory.get(f"warned:{tariff.price_entity}"):
+                memory[f"warned:{tariff.price_entity}"] = True
+                _LOGGER.warning(
+                    "%s gives no price per kWh in %s now: %s",
+                    tariff.price_entity,
+                    hass.config.currency,
+                    "its last price is used" if tariff.price_entity in memory else "own prices are used",
+                )
             price = memory.get(tariff.price_entity)
-        day_off = False
-        if tariff.workday_entity:
-            state = hass.states.get(tariff.workday_entity)
-            today = datetime.now(local.tzinfo).date()
-            if state is not None and state.state in (STATE_ON, STATE_OFF):
-                # The state tells about the day it was last written (Workday writes
-                # at 00:00): just before that write it is still yesterday's.
-                seen = getattr(state, "last_reported", None) or state.last_updated
-                days_off[min(today, seen.astimezone(local.tzinfo).date())] = state.state == STATE_OFF
-                for old in [d for d in days_off if d < today - timedelta(days=7)]:
-                    del days_off[old]
-            day_off = days_off.get(local.date(), False)
-        return price, day_off
+        state = hass.states.get(tariff.workday_entity) if tariff.workday_entity else None
+        return price, state is not None and state.state == STATE_OFF
 
     return inputs
+
+
+def watch_inputs(hass: HomeAssistant, tariff_now: Callable[[], Tariff], changed: Callable[[], None]) -> CALLBACK_TYPE:
+    """Call ``changed`` when the price or Workday sensor of the current tariff
+    changes (Workday writes the new day at 00:00): "Current price" follows at
+    once. Price periods begin and end on the minute tick."""
+
+    @callback
+    def _ours(data: Any) -> bool:
+        tariff = tariff_now()
+        return data["entity_id"] in (tariff.price_entity, tariff.workday_entity)
+
+    @callback
+    def _changed(_event: Event) -> None:
+        changed()
+
+    return hass.bus.async_listen(EVENT_STATE_CHANGED, _changed, event_filter=_ours)
 
 
 def bind(hass: HomeAssistant, tariff: Tariff) -> Tariff:

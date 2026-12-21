@@ -4,7 +4,7 @@ options forms that edit them."""
 
 import asyncio
 import tempfile
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from types import MappingProxyType, SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -13,10 +13,7 @@ from homeassistant import bootstrap, config_entries, loader
 from homeassistant.core import HomeAssistant
 
 import gnlt_charger as integ
-import gnlt_charger.charger as charger_mod
-import gnlt_charger.pricing as pricing_mod
 from gnlt_charger import config_flow as cf
-from gnlt_charger.charger import Charger, ChargerSettings
 from gnlt_charger.logic import DAY_OFF, WEEKDAYS, PricePeriod, Tariff, in_window, periods_clash
 from gnlt_charger.pricing import bind, migrate_options, tariff_from_options
 
@@ -126,10 +123,9 @@ def test_clash_only_for_different_prices_on_shared_days_and_minutes():
 
 
 class State:
-    def __init__(self, state, unit=None, reported=None):
+    def __init__(self, state, unit=None):
         self.state = state
         self.attributes = {"unit_of_measurement": unit} if unit else {}
-        self.last_reported = reported or datetime.now(UTC)
 
 
 class States(dict):
@@ -165,100 +161,32 @@ def test_price_sensor_wins_and_keeps_its_last_good_value():
 UNITS = [
     ("0.62", "PLN/kWh", "PLN", 0.62),
     ("0.62", "zł/kWh", "PLN", 0.62),
+    ("0.62", "pln / kwh", "PLN", 0.62),
     ("620", "PLN/MWh", "PLN", 0.62),
-    ("620", "PLN/MWh (brutto)", "PLN", 0.62),
-    ("0.62", "PLN/kWh netto", "PLN", 0.62),
     ("0.00062", "PLN/Wh", "PLN", 0.62),
-    ("62", "gr/kWh", "PLN", 0.62),
-    ("62", "gr./kWh", "PLN", 0.62),
-    ("62", "groszy/kWh", "PLN", 0.62),
-    ("62", "grosze/kWh", "PLN", 0.62),
     ("0.62", None, "PLN", 0.62),  # an input_number without a unit
     ("0.62", "", "PLN", 0.62),
+    ("-0.05", "PLN/kWh", "PLN", -0.05),  # negative spot prices are real
+    # default units of price integrations (Nord Pool, Tibber, ENTSO-e, Octopus, Amber, Energi Data Service)
     ("0.25", "EUR/kWh", "EUR", 0.25),
     ("0.25", "€/kWh", "EUR", 0.25),
-    ("0.25", "EUR/kWh incl. VAT", "EUR", 0.25),
-    ("25", "ct/kWh", "EUR", 0.25),
-    ("25", "c/kWh", "EUR", 0.25),
-    ("25", "€ct/kWh", "EUR", 0.25),
-    ("25", "EURct/kWh", "EUR", 0.25),
-    ("25", "€c/kWh", "EUR", 0.25),
-    ("25", "c€/kWh", "EUR", 0.25),
-    ("25", "snt/kWh", "EUR", 0.25),
-    ("250", "EUR/MWh", "EUR", 0.25),
+    ("1.5", "NOK/kWh", "NOK", 1.5),
     ("1.5", "SEK/kWh", "SEK", 1.5),
-    ("1.5", "kr/kWh", "SEK", 1.5),
-    ("150", "öre/kWh", "SEK", 1.5),
-    ("150", "øre/kWh", "NOK", 1.5),
-    ("25", "p/kWh", "GBP", 0.25),  # pence
-    ("25", "P/kWh", "GBP", 0.25),
-    ("0.25", "£/kWh", "GBP", 0.25),
-    ("25", "¢/kWh", "USD", 0.25),
-    ("0.25", "$/kWh", "USD", 0.25),
-    ("25", "Rp./kWh", "CHF", 0.25),
-    ("25", "Rappen/kWh", "CHF", 0.25),
-    ("6", "Kč/kWh", "CZK", 6.0),
-    ("600", "hal./kWh", "CZK", 6.0),
-    ("70", "Ft/kWh", "HUF", 70.0),
-    ("1.2", "lei/kWh", "RON", 1.2),
-    ("120", "bani/kWh", "RON", 1.2),
-    ("0.3", "лв/kWh", "BGN", 0.3),
-    ("30", "ст./kWh", "BGN", 0.3),
-    ("5", "руб/кВт·ч", "RUB", 5.0),
-    ("500", "коп./кВт·ч", "RUB", 5.0),
-    ("4.3", "грн/kWh", "UAH", 4.3),
-    ("30", "JPY/kWh", "JPY", 30.0),
-    # not a price of energy in the currency of Home Assistant: never taken
+    ("2.1", "DKK/kWh", "DKK", 2.1),
+    ("0.25", "GBP/kWh", "GBP", 0.25),
+    ("0.3", "$/kWh", "AUD", 0.3),
+    # refused: the form says so and shows the unit; never read as a price
+    ("25", "c/kWh", "EUR", None),  # cents: a template sensor turns them into EUR/kWh
+    ("62", "gr/kWh", "PLN", None),
+    ("0.25", "EUR/kWh", "PLN", None),  # another currency
     ("37.5", "PLN", "PLN", None),  # money
     ("21.4", "°C", "PLN", None),
     ("1234", "kWh", "PLN", None),  # an energy meter
-    ("12", "%", "PLN", None),
-    ("0.25", "EUR/kWh", "PLN", None),  # another currency
-    ("0.25", "€/kWh", "PLN", None),
-    ("25", "ct/kWh", "PLN", None),
-    ("1.5", "P/kWh", "BWP", 1.5),  # Botswana pula
-    ("25", "p/kWh", "PLN", None),
-    ("0.62", "PLN per kWh", "PLN", None),
-    ("0.62", "xyz/kWh", "PLN", None),
-    ("150", "Öre/kWh", "NOK", None),  # Swedish öre (Nord Pool in SEK), not Norwegian øre
-    ("0.25", "EUR/Whatever", "EUR", None),
-    ("0.25", "EUR/wholesale", "EUR", None),
-    ("0.25", "EUR/kWh2", "EUR", None),
-    ("0.25", "EUR/kWh (spot)", "EUR", 0.25),
-    ("0.25", "EUR/kWh inkl. MwSt.", "EUR", 0.25),
-    ("0.25", "EUR/kWh/month", "EUR", None),  # a second denominator: not a price of energy
-    ("0.25", "EUR/kWh/h", "EUR", None),
-    ("0.25", "EUR/kWh·day", "EUR", None),
-    ("0.25", "EUR/kWhntu", "EUR", None),
-    ("0.25", "EUR/kW", "EUR", None),  # power
-    # tax notes after the energy are read; anything else after it is refused
-    ("0.25", "EUR/kWh incl VAT", "EUR", 0.25),
-    ("0.25", "EUR/kWh excl VAT", "EUR", 0.25),
-    ("1.5", "SEK/kWh inkl moms", "SEK", 1.5),
-    ("0.25", "EUR/kWh netto incl. VAT", "EUR", 0.25),
-    ("0.25", "EUR/kWh, incl. VAT", "EUR", 0.25),
-    ("0.25", "EUR/kWh - netto", "EUR", 0.25),
-    ("0.25", "EUR/kWh+VAT", "EUR", 0.25),
-    ("0.62", "PLN/kWh z VAT", "PLN", 0.62),
-    ("0.62", "PLN/kWh\u00a0netto", "PLN", 0.62),
-    ("0.62", "PLN/kWh\tnetto", "PLN", 0.62),
-    ("0.62", "PLN / kWh", "PLN", 0.62),
-    ("5", "руб/кВт\u22c5ч", "RUB", 5.0),
-    ("0.25", "EUR/kWh.day", "EUR", None),
-    ("0.25", "EUR/kWh./h", "EUR", None),
-    ("0.25", "EUR/kWh(/h)", "EUR", None),
-    ("0.25", "EUR/kWh(spot)/month", "EUR", None),
-    ("0.25", "EUR/kWh incl./day", "EUR", None),
-    ("0.25", "EUR/kWh net-day", "EUR", None),
-    ("0.25", "EUR/kWh net\u22c5h", "EUR", None),
-    ("0.25", "EUR/kWh vat×h", "EUR", None),
-    ("0.25", "EUR/kWhnt.h", "EUR", None),
-    ("0.25", "EUR/kWh netto/day", "EUR", None),
-    ("25", "GBp/kWh", "GBP", 0.25),  # pence in the finance spelling
-    ("25", "GBX/kWh", "GBP", 0.25),
-    ("0.25", "gbp/kWh", "GBP", 0.25),
-    ("0.25", "GBP/kWh", "GBP", 0.25),
-    ("0.62", "pln/kWh", "PLN", 0.62),
+    ("0.25", "PLN/kW", "PLN", None),  # power
+    ("0.25", "PLN/kWh/h", "PLN", None),
+    ("0.62", "PLN/kWh", None, None),  # no currency in Home Assistant
+    ("nan", "PLN/kWh", "PLN", None),
+    ("inf", "PLN/kWh", "PLN", None),
 ]
 
 
@@ -291,8 +219,8 @@ def test_a_sensor_turned_to_a_wrong_unit_stops_being_used():
     assert tariff.price_at(now) == 1.0
     hass.states["sensor.spot"] = State("unavailable")
     assert tariff.price_at(now) == 1.0
-    hass.states["sensor.spot"] = State("55", "gr/kWh")
-    assert tariff.price_at(now) == pytest.approx(0.55)
+    hass.states["sensor.spot"] = State("unavailable")
+    assert tariff.price_at(now) == 1.0  # the wrong-unit value was not kept
 
 
 @pytest.mark.parametrize("price", [0.0, 0.62, 36.5, 250.0, 1500.0])
@@ -303,35 +231,17 @@ def test_price_box_takes_prices_of_any_currency(price):
     assert PRICE_BOX(price) == price
 
 
-def test_workday_state_of_yesterday_is_not_taken_for_today_at_midnight():
-    # Workday updates at 00:00; a price asked a moment before that sees yesterday's state
-    hass = FakeHass()
-    tariff = bind(hass, tariff_from_options({
-        "price": 1.0, "workday_entity": "binary_sensor.workday",
-        "price_periods": [{"days": ["off"], "start": "00:00", "end": "00:00", "price": 0.3}],
-    }))
-    midnight = datetime.now(WAW).replace(hour=0, minute=0, second=0, microsecond=0)
-    hass.states["binary_sensor.workday"] = State("off", reported=midnight - timedelta(seconds=1))
-    assert tariff.price_at(midnight) == 1.0  # today not known yet: a weekday
-    assert tariff.price_at(midnight - timedelta(minutes=5)) == 0.3  # yesterday was a day off
-    hass.states["binary_sensor.workday"] = State("on", reported=midnight)
-    assert tariff.price_at(midnight) == 1.0
-    assert tariff.price_at(midnight - timedelta(minutes=5)) == 0.3
-
-
-def test_workday_sensor_is_remembered_for_its_day():
+def test_workday_sensor_off_is_a_day_off():
     hass = FakeHass()
     tariff = bind(hass, g12w())
     today = datetime.now(WAW).replace(hour=10, minute=0, second=0, microsecond=0)
-    hass.states["binary_sensor.workday"] = State("off")
-    expected_today = 0.5
-    assert tariff.price_at(today) == expected_today
-    hass.states["binary_sensor.workday"] = State("on")
     weekend = today.weekday() >= 5
+    hass.states["binary_sensor.workday"] = State("off")
+    assert tariff.price_at(today) == 0.5
+    hass.states["binary_sensor.workday"] = State("on")
     assert tariff.price_at(today) == (0.5 if weekend else 1.2)
-    # a reading of yesterday: what was seen yesterday (nothing) - not a day off
-    yesterday = today - timedelta(days=1)
-    assert tariff.price_at(yesterday) == (0.5 if yesterday.weekday() >= 5 else 1.2)
+    hass.states["binary_sensor.workday"] = State("unavailable")  # unknown: a working day
+    assert tariff.price_at(today) == (0.5 if weekend else 1.2)
 
 
 # --- Home Assistant: migration of the entry and the options forms -------------------
@@ -395,13 +305,14 @@ def test_price_form_refuses_a_sensor_that_is_not_a_price_of_energy_in_ha_currenc
         hass = await make_hass()
         entry = add_entry(hass, {"price": 1.2})
         for eid, value, unit in (("sensor.cost_today", "37.5", "PLN"), ("sensor.temp", "21.4", "°C"),
-                                 ("sensor.energy", "1234", "kWh"), ("sensor.eur", "0.25", "EUR/kWh")):
+                                 ("sensor.energy", "1234", "kWh"), ("sensor.eur", "0.25", "EUR/kWh"),
+                                 ("sensor.groszy", "62", "gr/kWh")):
             hass.states.async_set(eid, value, {"unit_of_measurement": unit})
             result = await options_flow(hass, entry).async_step_price({"price": 1.2, "price_entity": eid})
             assert result["errors"] == {"price_entity": "price_unit"}, eid
             assert result["description_placeholders"]["unit"] == unit
         assert "price_entity" not in entry.options
-        for unit in ("PLN/kWh", "gr/kWh", "zł/MWh"):
+        for unit in ("PLN/kWh", "zł/MWh"):
             hass.states.async_set("sensor.spot", "0.6", {"unit_of_measurement": unit})
             result = await options_flow(hass, entry).async_step_price({"price": 1.2, "price_entity": "sensor.spot"})
             assert result["type"] == "create_entry", unit
@@ -534,42 +445,33 @@ def test_current_price_follows_the_minute_without_charger_messages():
     seen = []
     c.add_listener(lambda: seen.append(c.price_now()))
     c.refresh_price()
-    c.refresh_price()
-    assert seen == []  # the price written by adopt is still right: nothing to write
+    assert seen == [1.0]
     c.adopt(ChargerSettings(tariff=Tariff(price=0.7)))
-    c.refresh_price()
-    assert seen == [0.7]  # written once, by adopt
+    assert seen[-1] == 0.7  # adopt writes the new price at once
 
 
-def test_current_price_follows_what_was_last_shown_not_last_refreshed(monkeypatch):
-    # any notify writes the price of that moment; the second-5 refresh must compare with it
-    clock = {"t": datetime(2026, 12, 19, 23, 59, 5, tzinfo=WAW)}  # Saturday
+def test_current_price_follows_the_price_and_workday_sensors_at_once():
+    async def go():
+        from gnlt_charger.pricing import watch_inputs
 
-    class FakeDT(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return clock["t"].astimezone(tz) if tz else clock["t"]
+        hass = await make_hass()
+        tariff = {"t": tariff_from_options({"price": 1.0, "price_entity": "sensor.spot"})}
+        calls = []
+        unsub = watch_inputs(hass, lambda: tariff["t"], lambda: calls.append(1))
+        hass.states.async_set("sensor.spot", "0.6", {"unit_of_measurement": "PLN/kWh"})
+        hass.states.async_set("sensor.other", "5")
+        await hass.async_block_till_done()
+        assert calls == [1]  # only our sensor
+        # options changed: the new Workday sensor is followed, no new subscription needed
+        tariff["t"] = tariff_from_options({"price": 1.0, "workday_entity": "binary_sensor.workday"})
+        hass.states.async_set("binary_sensor.workday", "off")
+        hass.states.async_set("sensor.spot", "0.7", {"unit_of_measurement": "PLN/kWh"})
+        await hass.async_block_till_done()
+        assert calls == [1, 1]
+        unsub()
+        hass.states.async_set("binary_sensor.workday", "on")
+        await hass.async_block_till_done()
+        assert calls == [1, 1]
+        await hass.async_stop(force=True)
 
-    monkeypatch.setattr(pricing_mod, "datetime", FakeDT)
-    monkeypatch.setattr(charger_mod, "_now", lambda: clock["t"])
-    hass = FakeHass()
-    opts = {"price": 1.0, "workday_entity": "binary_sensor.workday",
-            "price_periods": [{"days": ["off"], "start": "00:00", "end": "00:00", "price": 0.5}]}
-    c = Charger("302512189048", "Europe/Warsaw", None, lambda *_: None, "PL")
-    c.adopt(ChargerSettings(tariff=bind(hass, tariff_from_options(opts))))
-    shown = []
-    c.add_listener(lambda: shown.append(c.price_now()))
-    sat0 = datetime(2026, 12, 19, 0, 0, tzinfo=WAW)
-    hass.states["binary_sensor.workday"] = State("off", reported=sat0)
-    c.roll_totals()
-    c.refresh_price()  # Saturday 23:59:05
-    assert shown[-1] == 0.5
-    # Sunday 00:00:00.1: the minute tick rolls the day (notify) before Workday wrote
-    clock["t"] = datetime(2026, 12, 20, 0, 0, 0, 100000, tzinfo=WAW)
-    c.roll_totals()
-    # Workday writes Sunday (day off) a moment later
-    hass.states["binary_sensor.workday"] = State("off", reported=datetime(2026, 12, 20, 0, 0, 0, 200000, tzinfo=WAW))
-    clock["t"] = datetime(2026, 12, 20, 0, 0, 5, tzinfo=WAW)
-    c.refresh_price()  # second-5 tick
-    assert c.price_now() == 0.5
-    assert shown[-1] == 0.5, f"Current price shown: {shown}"
+    run(go())

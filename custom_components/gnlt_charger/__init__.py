@@ -47,7 +47,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .logic import Schedule, model_name
-from .pricing import bind, migrate_options, minutes, tariff_from_options
+from .pricing import bind, migrate_options, minutes, tariff_from_options, watch_inputs
 from .protocol import preset_max_current, preset_phases
 from .server import OcppServer
 
@@ -229,18 +229,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool
             # even when no energy flows.
             await charger.schedule_tick()
             charger.roll_totals()
+            charger.refresh_price()  # a price period that begins this minute
 
         # At second 0 of every minute: the schedule is set in minutes, so the charge
         # starts and stops within a second of the window's edge (every 30 s from
         # Home Assistant's start it came up to 30 s late - blind test, 25.09.2026).
         entry.async_on_unload(async_track_time_change(hass, _tick, second=0))
-        # "Current price" at second 5: the Workday sensor writes the new day at
-        # 00:00:00, the same instant as the tick above - read after it.
-        @callback
-        def _price_tick(_now: Any) -> None:
-            charger.refresh_price()
-
-        entry.async_on_unload(async_track_time_change(hass, _price_tick, second=5))
+        # "Current price" follows the price and Workday sensors at once.
+        entry.async_on_unload(watch_inputs(hass, lambda: charger.settings.tariff, charger.refresh_price))
     except BaseException:
         # Home Assistant never unloads an entry whose setup failed: undo the
         # count and the adopt, or the count stays up for good.
