@@ -94,7 +94,8 @@ def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # Units of a price in hundredths of a currency (cents, groszy, öre...): read
-# as they are they would be 100 times too high; the options form refuses them.
+# as they are they would be 100 times too high. The options form refuses them;
+# a sensor switched to them later is still read in main units.
 MINOR_UNITS = ("c", "ct", "cent", "cents", "gr", "öre", "øre", "p", "pence", "bani", "kop", "kopecks", "haléř", "fillér")
 
 
@@ -121,6 +122,8 @@ def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
         value /= 1000
     elif unit.endswith("/wh"):
         value *= 1000
+    if minor_unit(unit):
+        value /= 100
     return value
 
 

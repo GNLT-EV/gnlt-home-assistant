@@ -164,6 +164,25 @@ def test_minor_currency_units_are_recognised(unit, minor):
     assert minor_unit(unit) is minor
 
 
+def test_price_in_minor_units_is_read_in_main_units():
+    # the form refuses such a sensor, but its unit can change later or be unknown at saving
+    hass = FakeHass()
+    tariff = bind(hass, tariff_from_options({"price": 1.0, "price_entity": "sensor.spot"}))
+    now = datetime.now(WAW)
+    hass.states["sensor.spot"] = State("55", "gr/kWh")
+    assert tariff.price_at(now) == pytest.approx(0.55)
+    hass.states["sensor.spot"] = State("8.2", "ct/kWh")
+    assert tariff.price_at(now) == pytest.approx(0.082)
+
+
+@pytest.mark.parametrize("price", [0.0, 0.62, 36.5, 250.0, 1500.0])
+def test_price_box_takes_prices_of_any_currency(price):
+    # a kWh costs tens or hundreds in HUF, JPY, KRW, CLP, thousands in IDR
+    from gnlt_charger.price_flow import PRICE_BOX
+
+    assert PRICE_BOX(price) == price
+
+
 def test_workday_sensor_is_remembered_for_its_day():
     hass = FakeHass()
     tariff = bind(hass, g12w())
