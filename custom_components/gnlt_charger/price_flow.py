@@ -116,7 +116,8 @@ class PriceOptionsMixin(OptionsFlow):
             if not errors:
                 self._save({k: v for k, v in user_input.items() if k not in drop}, drop)
                 return self.async_create_entry(data=self.config_entry.options)
-        current = {**self._opts(), **(user_input or {})}
+        # after an error the form shows what was entered: a cleared sensor stays cleared
+        current = self._opts() if user_input is None else user_input
         # Our own sensors are not a source: "Current price" would freeze the price.
         own = sorted(e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN)
         return self.async_show_form(

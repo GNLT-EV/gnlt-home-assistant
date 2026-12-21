@@ -250,6 +250,11 @@ UNITS = [
     ("0.25", "EUR/kWh vat×h", "EUR", None),
     ("0.25", "EUR/kWhnt.h", "EUR", None),
     ("0.25", "EUR/kWh netto/day", "EUR", None),
+    ("25", "GBp/kWh", "GBP", 0.25),  # pence in the finance spelling
+    ("25", "GBX/kWh", "GBP", 0.25),
+    ("0.25", "gbp/kWh", "GBP", 0.25),
+    ("0.25", "GBP/kWh", "GBP", 0.25),
+    ("0.62", "pln/kWh", "PLN", 0.62),
 ]
 
 
@@ -397,6 +402,21 @@ def test_price_form_hides_sensors_of_this_integration():
         result = await options_flow(hass, entry).async_step_price()
         picker = next(v for k, v in result["data_schema"].schema.items() if k == "price_entity")
         assert own.entity_id in picker.config["exclude_entities"]
+        await hass.async_stop(force=True)
+
+    run(go())
+
+
+def test_price_form_keeps_a_cleared_sensor_cleared_after_an_error():
+    async def go():
+        hass = await make_hass()
+        hass.states.async_set("sensor.spot", "0.6", {"unit_of_measurement": "PLN/kWh"})
+        entry = add_entry(hass, {"price": 1.2, "price_entity": "sensor.spot", "workday_entity": "binary_sensor.workday",
+                                 "price_periods": [{"days": ["off"], "start": "00:00", "end": "00:00", "price": 0.5}]})
+        result = await options_flow(hass, entry).async_step_price({"price": 1.2})
+        assert result["errors"] == {"workday_entity": "workday_in_use"}
+        fields = {str(k): k.description for k in result["data_schema"].schema}
+        assert not (fields["price_entity"] or {}).get("suggested_value")
         await hass.async_stop(force=True)
 
     run(go())
