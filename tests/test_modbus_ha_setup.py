@@ -525,7 +525,12 @@ def test_minute_tick_rolls_and_runs_schedule(monkeypatch):
         monkeypatch.setattr(mb_runtime, "async_track_time_change", lambda h, cb, second: ticks.append((cb, second)) or (lambda: None))
         try:
             entry, rt = await _loaded(hass, server.port)
-            assert len(ticks) == 1 and ticks[0][1] == 0  # at second 0
+            # at second 0; entities again at second 5, after Workday's write at 00:00:00
+            assert [second for _cb, second in ticks] == [0, 5]
+            updates = []
+            monkeypatch.setattr(rt, "async_update", lambda: updates.append(1))
+            ticks[1][0]("NOW")
+            assert updates == [1]
             calls = []
             monkeypatch.setattr(rt.meter, "roll", lambda now=None: calls.append(("roll", now)))
 
