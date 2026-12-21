@@ -13,7 +13,10 @@ from homeassistant import bootstrap, config_entries, loader
 from homeassistant.core import HomeAssistant
 
 import gnlt_charger as integ
+import gnlt_charger.charger as charger_mod
+import gnlt_charger.pricing as pricing_mod
 from gnlt_charger import config_flow as cf
+from gnlt_charger.charger import Charger, ChargerSettings
 from gnlt_charger.logic import DAY_OFF, WEEKDAYS, PricePeriod, Tariff, in_window, periods_clash
 from gnlt_charger.pricing import bind, migrate_options, tariff_from_options
 
@@ -532,7 +535,41 @@ def test_current_price_follows_the_minute_without_charger_messages():
     c.add_listener(lambda: seen.append(c.price_now()))
     c.refresh_price()
     c.refresh_price()
-    assert seen == [1.0]  # notified once, only on a change
+    assert seen == []  # the price written by adopt is still right: nothing to write
     c.adopt(ChargerSettings(tariff=Tariff(price=0.7)))
     c.refresh_price()
-    assert seen[-1] == 0.7
+    assert seen == [0.7]  # written once, by adopt
+
+
+def test_current_price_follows_what_was_last_shown_not_last_refreshed(monkeypatch):
+    # any notify writes the price of that moment; the second-5 refresh must compare with it
+    clock = {"t": datetime(2026, 12, 19, 23, 59, 5, tzinfo=WAW)}  # Saturday
+
+    class FakeDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["t"].astimezone(tz) if tz else clock["t"]
+
+    monkeypatch.setattr(pricing_mod, "datetime", FakeDT)
+    monkeypatch.setattr(charger_mod, "_now", lambda: clock["t"])
+    hass = FakeHass()
+    opts = {"price": 1.0, "workday_entity": "binary_sensor.workday",
+            "price_periods": [{"days": ["off"], "start": "00:00", "end": "00:00", "price": 0.5}]}
+    c = Charger("302512189048", "Europe/Warsaw", None, lambda *_: None, "PL")
+    c.adopt(ChargerSettings(tariff=bind(hass, tariff_from_options(opts))))
+    shown = []
+    c.add_listener(lambda: shown.append(c.price_now()))
+    sat0 = datetime(2026, 12, 19, 0, 0, tzinfo=WAW)
+    hass.states["binary_sensor.workday"] = State("off", reported=sat0)
+    c.roll_totals()
+    c.refresh_price()  # Saturday 23:59:05
+    assert shown[-1] == 0.5
+    # Sunday 00:00:00.1: the minute tick rolls the day (notify) before Workday wrote
+    clock["t"] = datetime(2026, 12, 20, 0, 0, 0, 100000, tzinfo=WAW)
+    c.roll_totals()
+    # Workday writes Sunday (day off) a moment later
+    hass.states["binary_sensor.workday"] = State("off", reported=datetime(2026, 12, 20, 0, 0, 0, 200000, tzinfo=WAW))
+    clock["t"] = datetime(2026, 12, 20, 0, 0, 5, tzinfo=WAW)
+    c.refresh_price()  # second-5 tick
+    assert c.price_now() == 0.5
+    assert shown[-1] == 0.5, f"Current price shown: {shown}"
