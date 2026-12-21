@@ -178,6 +178,8 @@
       "period_no_workday": "„Dni wolne” wymagają czujnika Workday: najpierw wybierz go w sekcji „Cena energii elektrycznej”.",
       "period_clash": "Pokrywa się z okresem o innej cenie: {other}. Zmień godziny lub dni.",
       "price_minor_unit": "Czujnik podaje cenę w {unit}. Potrzebna jest cena w głównej jednostce waluty, np. {currency}/kWh: przełącz na nią integrację z cenami lub użyj czujnika szablonu.",
+      "price_not_per_energy": "Czujnik podaje {unit}, a nie cenę energii. Potrzebna jest cena za kWh (albo MWh, Wh), np. {currency}/kWh.",
+      "price_own_sensor": "To czujnik samej integracji GNLT. Wybierz czujnik źródła cen.",
       "workday_in_use": "Z tego czujnika korzystają okresy cenowe z opcją „Dni wolne”: najpierw je zmień lub usuń."
     }
   },

@@ -27,6 +27,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
     TimeSelector,
 )
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
@@ -37,7 +38,7 @@ from .const import (
     DOMAIN,
 )
 from .logic import DAY_OFF, PERIOD_DAYS, WEEKDAYS, periods_clash
-from .pricing import hhmm, minor_unit, period_from_option
+from .pricing import hhmm, minor_unit, period_from_option, price_factor
 
 # No upper limit: a kWh costs under 1 in EUR or PLN, tens to thousands in HUF, JPY, KRW, IDR.
 PRICE_BOX = NumberSelector(NumberSelectorConfig(min=0, step="any", mode=NumberSelectorMode.BOX))
@@ -103,11 +104,18 @@ class PriceOptionsMixin(OptionsFlow):
     async def async_step_price(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         placeholders = {"currency": self.hass.config.currency, "unit": ""}
+        # Our own sensors are not a source: "Current price" would freeze the price.
+        own = sorted(e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN)
         if user_input is not None:
             drop = tuple(k for k in (CONF_PRICE_ENTITY, CONF_WORKDAY_ENTITY) if not user_input.get(k))
             sensor = self.hass.states.get(user_input.get(CONF_PRICE_ENTITY) or "")
             unit = sensor.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if sensor else None
-            if minor_unit(unit):
+            if user_input.get(CONF_PRICE_ENTITY) in own:
+                errors[CONF_PRICE_ENTITY] = "price_own_sensor"
+            elif sensor and price_factor(unit) is None:
+                errors[CONF_PRICE_ENTITY] = "price_not_per_energy"
+                placeholders["unit"] = str(unit)
+            elif minor_unit(unit):
                 errors[CONF_PRICE_ENTITY] = "price_minor_unit"
                 placeholders["unit"] = str(unit)
             if CONF_WORKDAY_ENTITY in drop and any(DAY_OFF in p.get(DAYS, ()) for p in self._periods()):
@@ -123,7 +131,9 @@ class PriceOptionsMixin(OptionsFlow):
                     vol.Required(CONF_PRICE, default=float(current.get(CONF_PRICE) or 0)): PRICE_BOX,
                     vol.Optional(
                         CONF_PRICE_ENTITY, description={"suggested_value": current.get(CONF_PRICE_ENTITY)}
-                    ): EntitySelector(EntitySelectorConfig(domain=["sensor", "input_number", "number"])),
+                    ): EntitySelector(
+                        EntitySelectorConfig(domain=["sensor", "input_number", "number"], exclude_entities=own)
+                    ),
                     vol.Optional(
                         CONF_WORKDAY_ENTITY, description={"suggested_value": current.get(CONF_WORKDAY_ENTITY)}
                     ): EntitySelector(EntitySelectorConfig(domain="binary_sensor", integration="workday")),
