@@ -220,6 +220,13 @@ UNITS = [
     ("0.25", "EUR/Whatever", "EUR", None),
     ("0.25", "EUR/wholesale", "EUR", None),
     ("0.25", "EUR/kWh2", "EUR", None),
+    ("0.25", "EUR/kWh (spot)", "EUR", 0.25),
+    ("0.25", "EUR/kWh inkl. MwSt.", "EUR", 0.25),
+    ("0.25", "EUR/kWh/month", "EUR", None),  # a second denominator: not a price of energy
+    ("0.25", "EUR/kWh/h", "EUR", None),
+    ("0.25", "EUR/kWh·day", "EUR", None),
+    ("0.25", "EUR/kWhntu", "EUR", None),
+    ("0.25", "EUR/kW", "EUR", None),  # power
 ]
 
 
