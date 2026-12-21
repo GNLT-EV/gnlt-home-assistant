@@ -163,22 +163,22 @@ Użyj tego sposobu, jeśli Home Assistant nie ma Bluetootha.
 **Ustawienia** → **Urządzenia oraz usługi** → **GNLT EV Charger** → **Konfiguruj** (⚙) → **Cena energii elektrycznej** i **Okresy cenowe**.
 Ceny podaje się za 1 kWh, w walucie ustawionej w Home Assistancie.
 
-- **Cena podstawowa** — obowiązuje zawsze, gdy nie obowiązuje żaden okres cenowy. 0 i brak okresów: koszt nie jest obliczany.
-- **Okresy cenowe** — dowolna liczba: dni tygodnia, godziny od–do, cena. Godziny dotyczą każdego wybranego dnia:
-  „22:00–06:00” w poniedziałek oznacza poniedziałek przed 06:00 i poniedziałek od 22:00. Ta sama godzina w obu polach — cały dzień.
+- **Cena podstawowa** – obowiązuje zawsze, gdy nie działa żaden okres cenowy. Przy cenie 0 i braku okresów koszt nie jest obliczany.
+- **Okresy cenowe** – dowolna liczba: dni tygodnia, godziny od–do, cena. Godziny dotyczą każdego wybranego dnia:
+  „22:00–06:00” w poniedziałek oznacza poniedziałek przed 06:00 i poniedziałek od 22:00. Ta sama godzina w obu polach – cały dzień.
   Okresy o różnych cenach nie mogą się pokrywać.
-- **Dni wolne** — okres może obowiązywać w święta. Dodaj integrację
+- **Dni wolne** – okres może obowiązywać w święta. Dodaj integrację
   [Workday](https://www.home-assistant.io/integrations/workday/) dla swojego kraju i wybierz jej czujnik w
-  **Cenie energii elektrycznej**; w dni, które oznacza jako wolne, najpierw obowiązują okresy z „Dniami wolnymi”.
-- **Cena z czujnika** — jeśli Home Assistant ma już bieżącą cenę (integracja Twojego sprzedawcy energii, ceny giełdowe
+  sekcji **Cena energii elektrycznej**; w dni, które oznacza jako wolne, pierwszeństwo mają okresy z opcją „Dni wolne”.
+- **Cena z czujnika** – jeśli Home Assistant ma już bieżącą cenę (integracja Twojego sprzedawcy energii, ceny giełdowe
   lub własny szablon), wybierz ten czujnik; cena jest wtedy pobierana z niego. Dopóki czujnik nie ma jeszcze wartości (np. tuż po ponownym
   uruchomieniu), obowiązują cena podstawowa i okresy. Czujnik musi podawać cenę w głównej jednostce waluty (np. PLN/kWh,
   a nie gr/kWh).
-- Każda porcja energii jest liczona według ceny z chwili, w której została dostarczona: ładowanie, które przechodzi
-  z jednego okresu w drugi, jest liczone według obu cen.
+- Każda porcja energii jest rozliczana według ceny z chwili, w której została dostarczona: ładowanie, które przechodzi
+  z jednego okresu w drugi, jest rozliczane według obu cen.
 
-Przykład — taryfa z tańszymi godzinami w południe, w nocy i w dni wolne: cena podstawowa = cena dzienna; okresy
-Poniedziałek–Piątek 13:00–15:00, Poniedziałek–Piątek 22:00–06:00 oraz Sobota, Niedziela, Dni wolne 00:00–00:00 z niższą ceną.
+Przykład – taryfa z tańszymi godzinami w południe, w nocy i w dni wolne: cena podstawowa = cena dzienna; okresy
+poniedziałek–piątek 13:00–15:00, poniedziałek–piątek 22:00–06:00 oraz sobota, niedziela i „Dni wolne” 00:00–00:00 z niższą ceną.
 
 ## Warto wiedzieć
 

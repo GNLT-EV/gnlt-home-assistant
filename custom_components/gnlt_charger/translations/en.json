@@ -169,7 +169,7 @@
           "delete": "Delete this period"
         },
         "data_description": {
-          "days": "On a day off by the Workday sensor, periods with «Days off» come first."
+          "days": "On a day off by the Workday sensor, periods with «Days off» take precedence."
         }
       }
     },
