@@ -329,6 +329,8 @@ class Charger:
         return lambda: self._listeners.remove(cb) if cb in self._listeners else None
 
     def _notify(self) -> None:
+        # Every notify writes "Current price" of this moment: refresh_price compares with it.
+        self._shown_price = self.price_now() if self.tariff_set else None
         for cb in list(self._listeners):
             try:
                 cb()
@@ -893,7 +895,6 @@ class Charger:
         a price sensor that changes even when the charger sends nothing."""
         price = self.price_now() if self.tariff_set else None
         if price != getattr(self, "_shown_price", None):
-            self._shown_price = price
             self._notify()
 
     def next_scheduled_start(self) -> datetime | None:
