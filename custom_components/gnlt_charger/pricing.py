@@ -99,7 +99,7 @@ def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
 # "EUR/kWh incl. VAT", no unit at all (an input_number: per kWh). Anything
 # else - money, °C, kWh, another currency, a spelling not known here - is
 # never read as a price: the options form refuses it with its unit shown.
-# Names are written lower-case, without spaces and dots.
+# Names are written lower-case, without spaces and a final dot.
 _CENTS = ("c", "ct", "cts", "cent", "cents", "¢")
 CURRENCY_NAMES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # code: (names of the currency, names of its hundredth)
@@ -124,36 +124,45 @@ CURRENCY_NAMES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "RUB": (("₽", "руб", "р"), ("коп",)),
     "BYN": (("руб", "br"), ("коп",)),
 }
-# kWh after the slash, maybe followed by words: "/kWh", "/MWh (brutto)", "/кВт·ч".
-# Words seen after the energy once the spaces are gone: "PLN/kWh netto", "EUR/kWh incl. VAT".
-_AFTER_ENERGY = ("netto", "brutto", "net", "gross", "incl", "excl", "inkl", "exkl", "vat", "brt", "nt")
-_AFTER = re.compile(r"(?:[(\[.].*|(?:%s)(?:[^\w/·].*)?)?" % "|".join(_AFTER_ENERGY))
-_PER_ENERGY = (("kwh", 1.0), ("mwh", 0.001), ("wh", 1000.0), ("квт·ч", 1.0), ("квтч", 1.0), ("мвт·ч", 0.001), ("вт·ч", 1000.0))
+# After the slash: the energy, then nothing, a note in brackets or words of
+# tax only - "/kWh", "/MWh (spot)", "/kWh incl. VAT", "/кВт·ч". Anything else
+# ("/kWh/h", "/kWh per day") is not surely a price of energy.
+_ENERGY = re.compile(r"(kwh|mwh|wh|квт[·⋅]?ч|мвт[·⋅]?ч|вт[·⋅]?ч)(.*)")
+_PER = {"kwh": 1.0, "mwh": 0.001, "wh": 1000.0, "квт": 1.0, "мвт": 0.001, "вт": 1000.0}
+_TAX_WORDS = frozenset(
+    "netto brutto net gross incl excl inkl exkl vat moms mwst btw tva iva dph áfa afa ust gst tax"
+    " z bez ндс пдв с без".split()
+)
+_NOTE = re.compile(r"\([^()/]*\)")
+_SEPARATORS = re.compile(r"[\s.,+\-]+")
 
 
 def _per_energy(energy: str) -> float | None:
-    """'kwh', 'kwh(spot)', 'mwh(brutto)', 'kwhnetto', 'kwhincl.vat'... - the
-    energy name, then nothing, a bracket or a dot, or a listed word. Never a
-    second denominator ('kwh/h', 'kwh·day'): that is not a price of energy."""
-    for name, factor in _PER_ENERGY:
-        if energy.startswith(name):
-            return factor if _AFTER.fullmatch(energy[len(name) :]) else None
-    return None
+    found = _ENERGY.fullmatch(energy)
+    if found is None:
+        return None
+    name, rest = found.groups()
+    rest = rest.strip()
+    if rest and not _NOTE.fullmatch(rest):
+        words = [w for w in _SEPARATORS.split(rest) if w]
+        if not words or any(w not in _TAX_WORDS for w in words):
+            return None
+    return _PER[re.sub(r"[·⋅]?ч$", "", name)]
 
 
 def price_factor(unit: str | None, currency: str | None) -> float | None:
     """What turns a sensor's value into the price of 1 kWh in ``currency``;
     None when the unit is not surely that."""
-    text = str(unit or "").replace(" ", "").lower()
+    text = " ".join(str(unit or "").lower().split())  # any spaces, tabs, no-break spaces
     if not text:
         return 1.0
     money, slash, energy = text.partition("/")
-    if not slash:
+    if not slash or not currency:
         return None
-    per = _per_energy(energy)
-    if per is None or not currency:
+    per = _per_energy(energy.strip())
+    if per is None:
         return None
-    money = money.rstrip(".")
+    money = money.replace(" ", "").rstrip(".")
     names, hundredths = CURRENCY_NAMES.get(currency.upper(), ((), ()))
     if money in (currency.lower(), *names):
         return per

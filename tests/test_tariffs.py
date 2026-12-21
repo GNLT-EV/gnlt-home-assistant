@@ -227,6 +227,29 @@ UNITS = [
     ("0.25", "EUR/kWh·day", "EUR", None),
     ("0.25", "EUR/kWhntu", "EUR", None),
     ("0.25", "EUR/kW", "EUR", None),  # power
+    # tax notes after the energy are read; anything else after it is refused
+    ("0.25", "EUR/kWh incl VAT", "EUR", 0.25),
+    ("0.25", "EUR/kWh excl VAT", "EUR", 0.25),
+    ("1.5", "SEK/kWh inkl moms", "SEK", 1.5),
+    ("0.25", "EUR/kWh netto incl. VAT", "EUR", 0.25),
+    ("0.25", "EUR/kWh, incl. VAT", "EUR", 0.25),
+    ("0.25", "EUR/kWh - netto", "EUR", 0.25),
+    ("0.25", "EUR/kWh+VAT", "EUR", 0.25),
+    ("0.62", "PLN/kWh z VAT", "PLN", 0.62),
+    ("0.62", "PLN/kWh\u00a0netto", "PLN", 0.62),
+    ("0.62", "PLN/kWh\tnetto", "PLN", 0.62),
+    ("0.62", "PLN / kWh", "PLN", 0.62),
+    ("5", "руб/кВт\u22c5ч", "RUB", 5.0),
+    ("0.25", "EUR/kWh.day", "EUR", None),
+    ("0.25", "EUR/kWh./h", "EUR", None),
+    ("0.25", "EUR/kWh(/h)", "EUR", None),
+    ("0.25", "EUR/kWh(spot)/month", "EUR", None),
+    ("0.25", "EUR/kWh incl./day", "EUR", None),
+    ("0.25", "EUR/kWh net-day", "EUR", None),
+    ("0.25", "EUR/kWh net\u22c5h", "EUR", None),
+    ("0.25", "EUR/kWh vat×h", "EUR", None),
+    ("0.25", "EUR/kWhnt.h", "EUR", None),
+    ("0.25", "EUR/kWh netto/day", "EUR", None),
 ]
 
 
