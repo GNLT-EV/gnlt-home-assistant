@@ -45,12 +45,14 @@ def test_old_night_price_gives_the_same_price_every_minute_of_the_week(start, en
         assert new.price_at(local) == expected, local
 
 
-def test_single_price_stays_single_and_old_keys_go():
+def test_single_price_stays_single_and_old_keys_stay_for_a_downgrade():
     assert migrate_options({"price": 0.9}) == {"price": 0.9}
-    out = migrate_options({"price": 0.9, "night_start": "23:00", "night_end": "07:00"})
-    assert out == {"price": 0.9}
-    out = migrate_options({"price": 0.9, "night_price": 0.5, "night_start": "21:30:00", "night_end": "06:00:00"})
-    assert out == {"price": 0.9, "price_periods": [{"days": list(WEEKDAYS), "start": "21:30", "end": "06:00", "price": 0.5}]}
+    old = {"price": 0.9, "night_start": "23:00", "night_end": "07:00"}
+    assert migrate_options(old) == old
+    old = {"price": 0.9, "night_price": 0.5, "night_start": "21:30:00", "night_end": "06:00:00"}
+    out = migrate_options(old)
+    assert out == {**old, "price_periods": [{"days": list(WEEKDAYS), "start": "21:30", "end": "06:00", "price": 0.5}]}
+    assert migrate_options(out) == out  # once
 
 
 def test_no_tariff_is_not_set():
@@ -134,6 +136,7 @@ class States(dict):
 class FakeHass:
     def __init__(self):
         self.states = States()
+        self.data = {}
 
 
 def test_price_sensor_wins_and_keeps_its_last_good_value():
@@ -147,6 +150,18 @@ def test_price_sensor_wins_and_keeps_its_last_good_value():
     assert tariff.price_at(now) == 0.62
     hass.states["sensor.spot"] = State("-40", "PLN/MWh")
     assert tariff.price_at(now) == pytest.approx(-0.04)
+    # options saved again while the sensor is unavailable: the last good value stays
+    hass.states["sensor.spot"] = State("unknown")
+    again = bind(hass, tariff_from_options({"price": 1.0, "price_entity": "sensor.spot"}))
+    assert again.price_at(now) == pytest.approx(-0.04)
+
+
+@pytest.mark.parametrize("unit,minor", [("gr/kWh", True), ("c/kWh", True), ("öre/kWh", True), ("ct/kWh", True),
+                                        ("PLN/kWh", False), ("€/kWh", False), ("EUR/MWh", False), (None, False)])
+def test_minor_currency_units_are_recognised(unit, minor):
+    from gnlt_charger.pricing import minor_unit
+
+    assert minor_unit(unit) is minor
 
 
 def test_workday_sensor_is_remembered_for_its_day():
@@ -213,10 +228,8 @@ def test_entry_of_0_2_11_is_migrated_once():
         entry = add_entry(hass, {"price": 1.0, "night_price": 0.5, "night_start": "23:00:00", "night_end": "07:00:00"}, 1)
         assert await integ.async_migrate_entry(hass, entry)
         assert entry.minor_version == 2
-        assert dict(entry.options) == {
-            "price": 1.0,
-            "price_periods": [{"days": list(WEEKDAYS), "start": "23:00", "end": "07:00", "price": 0.5}],
-        }
+        assert entry.options["price_periods"] == [{"days": list(WEEKDAYS), "start": "23:00", "end": "07:00", "price": 0.5}]
+        assert tariff_from_options(entry.options).price_at(datetime(2026, 12, 21, 23, 30, tzinfo=WAW)) == 0.5
         await hass.async_stop(force=True)
 
     run(go())
@@ -264,6 +277,21 @@ def test_options_menu_and_periods_forms():
         assert "workday_entity" not in entry.options
         assert entry.options["price_periods"]  # untouched
 
+        # a price in cents is refused; a day-off period keeps its Workday sensor
+        hass.states.async_set("sensor.spot", "55", {"unit_of_measurement": "gr/kWh"})
+        result = await options_flow(hass, entry).async_step_price({"price": 1.3, "price_entity": "sensor.spot"})
+        assert result["errors"] == {"price_entity": "price_minor_unit"}
+        assert result["description_placeholders"]["unit"] == "gr/kWh"
+        assert "price_entity" not in entry.options
+        await options_flow(hass, entry).async_step_price({"price": 1.3, "workday_entity": "binary_sensor.workday"})
+        flow = options_flow(hass, entry)
+        await flow.async_step_period_add()
+        await flow.async_step_period_edit({"days": ["off"], "start": "00:00", "end": "00:00", "period_price": 0.5})
+        result = await options_flow(hass, entry).async_step_price({"price": 1.3})
+        assert result["errors"] == {"workday_entity": "workday_in_use"}
+        entry_periods = entry.options["price_periods"]
+        hass.config_entries.async_update_entry(entry, options={**entry.options, "price_periods": entry_periods[:1]})
+
         # change and delete
         flow = options_flow(hass, entry)
         result = await flow.async_step_period_pick()
@@ -289,3 +317,18 @@ def test_options_menu_and_periods_forms():
         await hass.async_stop(force=True)
 
     run(go())
+
+
+def test_current_price_follows_the_minute_without_charger_messages():
+    from gnlt_charger.charger import Charger, ChargerSettings
+
+    c = Charger("302512189048", "Europe/Warsaw", None, lambda *_: None, "PL")
+    c.adopt(ChargerSettings(tariff=Tariff(price=1.0)))
+    seen = []
+    c.add_listener(lambda: seen.append(c.price_now()))
+    c.refresh_price()
+    c.refresh_price()
+    assert seen == [1.0]  # notified once, only on a change
+    c.adopt(ChargerSettings(tariff=Tariff(price=0.7)))
+    c.refresh_price()
+    assert seen[-1] == 0.7

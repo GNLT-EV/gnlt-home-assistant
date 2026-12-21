@@ -885,6 +885,14 @@ class Charger:
     def price_now(self) -> float:
         return self.settings.tariff.price_at(self._local(_now()))
 
+    def refresh_price(self) -> None:
+        """Every minute: "Current price" follows a price period that begins or
+        a price sensor that changes even when the charger sends nothing."""
+        price = self.price_now() if self.tariff_set else None
+        if price != getattr(self, "_shown_price", None):
+            self._shown_price = price
+            self._notify()
+
     def next_scheduled_start(self) -> datetime | None:
         return self.settings.schedule.next_start(self._local(_now()))
 
