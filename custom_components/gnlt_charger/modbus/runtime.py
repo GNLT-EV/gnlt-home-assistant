@@ -403,6 +403,14 @@ async def async_setup_modbus_entry(hass: HomeAssistant, entry: ConfigEntry) -> b
 
         entry.async_on_unload(async_track_time_change(hass, _tick, second=0))
 
+        # Entities again at second 5: the Workday sensor writes the new day at
+        # 00:00:00, the same instant as the tick above - "Current price" reads after it.
+        @callback
+        def _price_tick(_now: Any) -> None:
+            runtime.async_update()
+
+        entry.async_on_unload(async_track_time_change(hass, _price_tick, second=5))
+
         async def _on_stop(_event: Event) -> None:
             # HA stops without unloading entries: close the socket and save
             # now, so the next start finds no orphan session.
