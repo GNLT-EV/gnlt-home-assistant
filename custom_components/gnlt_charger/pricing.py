@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -94,56 +93,81 @@ def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-# Units of a price in hundredths of a currency (cents, groszy, öre...): read
-# as they are they would be 100 times too high. The options form refuses them;
-# a sensor switched to them later is still read in main units.
-# A bare "p" is left out: it is also the Botswana pula, a main unit.
-MINOR_UNITS = (
-    "c", "ct", "cts", "cent", "cents", "¢", "c€", "eurcent", "eurocent", "gr", "öre", "øre", "snt", "rp",
-    "pence", "bani", "kop", "kopecks", "коп", "haléř", "fillér",
-)
-# Energy after the slash: "PLN/kWh", "EUR/MWh", "PLN/MWh (brutto)".
-_PER_ENERGY = re.compile(r"/([km]?)wh\b")
-_PER = {"": 1000.0, "k": 1.0, "m": 0.001}
+# A price from a sensor is taken only when its unit is surely a price of
+# energy in the currency of Home Assistant: "PLN/kWh", "zł/MWh", "gr/kWh",
+# "EUR/kWh incl. VAT", no unit at all (an input_number: per kWh). Anything
+# else - money, °C, kWh, another currency, a spelling not known here - is
+# never read as a price: the options form refuses it with its unit shown.
+# Names are written lower-case, without spaces and dots.
+_CENTS = ("c", "ct", "cts", "cent", "cents", "¢")
+CURRENCY_NAMES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    # code: (names of the currency, names of its hundredth)
+    "EUR": (("€", "euro"), _CENTS + ("€ct", "eurct", "€c", "c€", "eurocent", "eurocents", "eurcent", "snt")),
+    "PLN": (("zł", "zl"), ("gr", "grosz", "groszy", "grosze")),
+    "GBP": (("£",), ("p", "pence", "penny")),
+    "SEK": (("kr",), ("öre", "ore")),
+    "NOK": (("kr",), ("øre", "öre", "ore")),
+    "DKK": (("kr",), ("øre", "ore")),
+    "ISK": (("kr",), ()),
+    "CZK": (("kč", "kc"), ("hal", "haléř", "haléřů", "haler")),
+    "HUF": (("ft",), ("fillér",)),
+    "RON": (("lei", "leu"), ("bani", "ban")),
+    "BGN": (("лв", "lv"), ("ст", "стотинки", "st")),
+    "CHF": (("fr", "sfr"), ("rp", "rappen") + _CENTS),
+    "USD": (("$",), _CENTS),
+    "CAD": (("$",), _CENTS),
+    "AUD": (("$",), _CENTS),
+    "NZD": (("$",), _CENTS),
+    "BWP": (("p",), ("t", "thebe")),
+    "UAH": (("₴", "грн"), ("коп",)),
+    "RUB": (("₽", "руб", "р"), ("коп",)),
+    "BYN": (("руб", "br"), ("коп",)),
+}
+# kWh after the slash, maybe followed by words: "/kWh", "/MWh (brutto)", "/кВт·ч".
+_PER_ENERGY = (("kwh", 1.0), ("mwh", 0.001), ("wh", 1000.0), ("квт·ч", 1.0), ("квтч", 1.0), ("мвт·ч", 0.001), ("вт·ч", 1000.0))
 
 
-def _unit(unit: str | None) -> str:
-    return str(unit or "").replace(" ", "").lower()
-
-
-def minor_unit(unit: str | None) -> bool:
-    return _unit(unit).split("/")[0].rstrip(".") in MINOR_UNITS
-
-
-def price_factor(unit: str | None) -> float | None:
-    """What turns a sensor's value into a price of 1 kWh in main currency
-    units; None when the unit is not a price of energy (money, °C, kWh...).
-    No unit at all (an input_number) is taken as per kWh."""
-    text = _unit(unit)
+def price_factor(unit: str | None, currency: str) -> float | None:
+    """What turns a sensor's value into the price of 1 kWh in ``currency``;
+    None when the unit is not surely that."""
+    text = str(unit or "").replace(" ", "").lower()
     if not text:
         return 1.0
-    found = _PER_ENERGY.search(text)
-    if found is None:
+    money, slash, energy = text.partition("/")
+    if not slash:
         return None
-    return _PER[found.group(1)] / (100 if minor_unit(text) else 1)
+    per = next((f for name, f in _PER_ENERGY if energy.startswith(name)), None)
+    if per is None:
+        return None
+    money = money.rstrip(".")
+    names, hundredths = CURRENCY_NAMES.get(currency.upper(), ((), ()))
+    if money in (currency.lower(), *names):
+        return per
+    if money in hundredths:
+        return per / 100
+    return None
 
 
-def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
-    """Price of 1 kWh from any sensor (spot-price integrations, a template, an
-    input_number). A price per MWh is turned into per kWh; anything not a
-    finite number (unknown, unavailable) and a unit that is not a price of
-    energy are None. Negative prices are real."""
+def _sensor(hass: HomeAssistant, entity_id: str) -> tuple[bool, float | None]:
+    """(the sensor shows a number, the price of 1 kWh it gives or None)."""
     state = hass.states.get(entity_id)
     if state is None:
-        return None
+        return False, None
     try:
         value = float(state.state)
     except ValueError:
-        return None
+        return False, None
     if not math.isfinite(value):
-        return None
-    factor = price_factor(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
-    return None if factor is None else value * factor
+        return False, None
+    factor = price_factor(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT), hass.config.currency)
+    return True, None if factor is None else value * factor
+
+
+def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
+    """Price of 1 kWh from a sensor (spot prices, a supplier, a template, an
+    input_number); None without a number or with a unit not surely a price
+    of energy in the currency of Home Assistant. Negative prices are real."""
+    return _sensor(hass, entity_id)[1]
 
 
 def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
@@ -151,7 +175,7 @@ def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
 
     * Price sensor without a value (unknown after a restart, a broken
       integration): its last good value, kept across changes of the options;
-      none yet - the base price and the periods.
+      none yet, or a number in a wrong unit - the base price and the periods.
     * Workday sensor: it tells about TODAY only, so every day it was seen is
       remembered - a late final reading of the charge is priced by its own day
       (not across a restart of Home Assistant: then a weekday).
@@ -164,9 +188,11 @@ def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
     def inputs(local: datetime) -> tuple[float | None, bool]:
         price = None
         if tariff.price_entity:
-            value = sensor_price(hass, tariff.price_entity)
+            number, value = _sensor(hass, tariff.price_entity)
             if value is not None:
                 memory[tariff.price_entity] = value
+            elif number:  # a number in a wrong unit: not that price any more
+                memory.pop(tariff.price_entity, None)
             price = memory.get(tariff.price_entity)
         day_off = False
         if tariff.workday_entity:
