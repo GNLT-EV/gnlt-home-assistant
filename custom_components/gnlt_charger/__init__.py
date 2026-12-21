@@ -105,7 +105,7 @@ def _lock(hass: HomeAssistant) -> asyncio.Lock:
     Home Assistant sets up all entries of an integration at the same time.
     Without it, two entries both saw "no server yet" across the awaits and
     both bound the port: the second got "address in use" and retried every
-    10 minutes forever (stand log 18.11.2026, entry 302512189048). Kept
+    10 minutes forever (stand log 18.11.2026). Kept
     under its own key: hass.data[DOMAIN] is dropped with the last entry."""
     return hass.data.setdefault(f"{DOMAIN}_lock", asyncio.Lock())
 
