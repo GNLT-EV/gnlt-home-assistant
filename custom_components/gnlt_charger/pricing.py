@@ -153,18 +153,25 @@ def _per_energy(energy: str) -> float | None:
 def price_factor(unit: str | None, currency: str | None) -> float | None:
     """What turns a sensor's value into the price of 1 kWh in ``currency``;
     None when the unit is not surely that."""
-    text = " ".join(str(unit or "").lower().split())  # any spaces, tabs, no-break spaces
-    if not text:
+    raw = " ".join(str(unit or "").split())  # any spaces, tabs, no-break spaces
+    if not raw:
         return 1.0
-    money, slash, energy = text.partition("/")
+    money, slash, energy = raw.partition("/")
     if not slash or not currency:
         return None
-    per = _per_energy(energy.strip())
+    per = _per_energy(energy.strip().lower())
     if per is None:
         return None
     money = money.replace(" ", "").rstrip(".")
-    names, hundredths = CURRENCY_NAMES.get(currency.upper(), ((), ()))
-    if money in (currency.lower(), *names):
+    code = currency.upper()
+    # Finance spelling of a hundredth: the code with its last letter small ("GBp"), or GBX.
+    if len(money) == len(code) == 3 and money[:2] == code[:2] and money[2] == code[2].lower() != code[2]:
+        return per / 100
+    if (code, money) == ("GBP", "GBX"):
+        return per / 100
+    money = money.lower()
+    names, hundredths = CURRENCY_NAMES.get(code, ((), ()))
+    if money in (code.lower(), *names):
         return per
     if money in hundredths:
         return per / 100
