@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -99,19 +100,39 @@ def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
 # A bare "p" is left out: it is also the Botswana pula, a main unit.
 MINOR_UNITS = (
     "c", "ct", "cts", "cent", "cents", "¢", "c€", "eurcent", "eurocent", "gr", "öre", "øre", "snt", "rp",
-    "pence", "bani", "kop", "kopecks", "haléř", "fillér",
+    "pence", "bani", "kop", "kopecks", "коп", "haléř", "fillér",
 )
+# Energy after the slash: "PLN/kWh", "EUR/MWh", "PLN/MWh (brutto)".
+_PER_ENERGY = re.compile(r"/([km]?)wh\b")
+_PER = {"": 1000.0, "k": 1.0, "m": 0.001}
+
+
+def _unit(unit: str | None) -> str:
+    return str(unit or "").replace(" ", "").lower()
 
 
 def minor_unit(unit: str | None) -> bool:
-    head = str(unit or "").replace(" ", "").lower().split("/")[0].rstrip(".")
-    return head in MINOR_UNITS
+    return _unit(unit).split("/")[0].rstrip(".") in MINOR_UNITS
+
+
+def price_factor(unit: str | None) -> float | None:
+    """What turns a sensor's value into a price of 1 kWh in main currency
+    units; None when the unit is not a price of energy (money, °C, kWh...).
+    No unit at all (an input_number) is taken as per kWh."""
+    text = _unit(unit)
+    if not text:
+        return 1.0
+    found = _PER_ENERGY.search(text)
+    if found is None:
+        return None
+    return _PER[found.group(1)] / (100 if minor_unit(text) else 1)
 
 
 def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
     """Price of 1 kWh from any sensor (spot-price integrations, a template, an
     input_number). A price per MWh is turned into per kWh; anything not a
-    finite number (unknown, unavailable) is None. Negative prices are real."""
+    finite number (unknown, unavailable) and a unit that is not a price of
+    energy are None. Negative prices are real."""
     state = hass.states.get(entity_id)
     if state is None:
         return None
@@ -121,14 +142,8 @@ def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
         return None
     if not math.isfinite(value):
         return None
-    unit = str(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or "").replace(" ", "").lower()
-    if unit.endswith("/mwh"):
-        value /= 1000
-    elif unit.endswith("/wh"):
-        value *= 1000
-    if minor_unit(unit):
-        value /= 100
-    return value
+    factor = price_factor(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
+    return None if factor is None else value * factor
 
 
 def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:

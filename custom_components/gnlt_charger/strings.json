@@ -343,6 +343,8 @@
       "period_no_workday": "«Days off» need the Workday sensor: choose it in «Electricity price» first.",
       "period_clash": "Overlaps a period with another price: {other}. Change the time or the days.",
       "price_minor_unit": "The sensor gives the price in {unit}. A price in the main currency unit is needed, for example {currency}/kWh: switch the price integration to it or use a template sensor.",
+      "price_not_per_energy": "The sensor gives {unit}, not a price of energy. A price per kWh (or MWh, Wh) is needed, for example {currency}/kWh.",
+      "price_own_sensor": "This is a sensor of the GNLT integration itself. Choose the sensor of the price source.",
       "workday_in_use": "Price periods with «Days off» use this sensor: change or delete them first."
     }
   },
