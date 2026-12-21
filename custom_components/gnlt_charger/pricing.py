@@ -96,11 +96,15 @@ def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
 # Units of a price in hundredths of a currency (cents, groszy, öre...): read
 # as they are they would be 100 times too high. The options form refuses them;
 # a sensor switched to them later is still read in main units.
-MINOR_UNITS = ("c", "ct", "cent", "cents", "gr", "öre", "øre", "p", "pence", "bani", "kop", "kopecks", "haléř", "fillér")
+# A bare "p" is left out: it is also the Botswana pula, a main unit.
+MINOR_UNITS = (
+    "c", "ct", "cts", "cent", "cents", "¢", "c€", "eurcent", "eurocent", "gr", "öre", "øre", "snt", "rp",
+    "pence", "bani", "kop", "kopecks", "haléř", "fillér",
+)
 
 
 def minor_unit(unit: str | None) -> bool:
-    head = str(unit or "").replace(" ", "").lower().split("/")[0]
+    head = str(unit or "").replace(" ", "").lower().split("/")[0].rstrip(".")
     return head in MINOR_UNITS
 
 

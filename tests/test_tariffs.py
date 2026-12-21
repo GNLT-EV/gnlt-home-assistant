@@ -157,7 +157,10 @@ def test_price_sensor_wins_and_keeps_its_last_good_value():
 
 
 @pytest.mark.parametrize("unit,minor", [("gr/kWh", True), ("c/kWh", True), ("öre/kWh", True), ("ct/kWh", True),
-                                        ("PLN/kWh", False), ("€/kWh", False), ("EUR/MWh", False), (None, False)])
+                                        ("¢/kWh", True), ("Rp./kWh", True), ("snt/kWh", True), ("c€/kWh", True),
+                                        ("EUR cent/kWh", True), ("kop./kWh", True),
+                                        ("PLN/kWh", False), ("€/kWh", False), ("EUR/MWh", False), (None, False),
+                                        ("P/kWh", False)])  # P: Botswana pula, a main unit
 def test_minor_currency_units_are_recognised(unit, minor):
     from gnlt_charger.pricing import minor_unit
 
