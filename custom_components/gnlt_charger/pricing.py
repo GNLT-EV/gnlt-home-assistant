@@ -106,7 +106,7 @@ CURRENCY_NAMES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "PLN": (("zł", "zl"), ("gr", "grosz", "groszy", "grosze")),
     "GBP": (("£",), ("p", "pence", "penny")),
     "SEK": (("kr",), ("öre", "ore")),
-    "NOK": (("kr",), ("øre", "öre", "ore")),
+    "NOK": (("kr",), ("øre", "ore")),  # not "öre": that is the Swedish one
     "DKK": (("kr",), ("øre", "ore")),
     "ISK": (("kr",), ()),
     "CZK": (("kč", "kc"), ("hal", "haléř", "haléřů", "haler")),
@@ -124,10 +124,24 @@ CURRENCY_NAMES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "BYN": (("руб", "br"), ("коп",)),
 }
 # kWh after the slash, maybe followed by words: "/kWh", "/MWh (brutto)", "/кВт·ч".
+# Words seen after the energy once the spaces are gone: "PLN/kWh netto", "EUR/kWh incl. VAT".
+_AFTER_ENERGY = ("netto", "brutto", "net", "gross", "incl", "excl", "inkl", "exkl", "vat", "brt", "nt")
 _PER_ENERGY = (("kwh", 1.0), ("mwh", 0.001), ("wh", 1000.0), ("квт·ч", 1.0), ("квтч", 1.0), ("мвт·ч", 0.001), ("вт·ч", 1000.0))
 
 
-def price_factor(unit: str | None, currency: str) -> float | None:
+def _per_energy(energy: str) -> float | None:
+    """'kwh', 'mwh(brutto)', 'kwhnetto'... - the energy name, then anything
+    that is not a letter or digit, or more words after it."""
+    for name, factor in _PER_ENERGY:
+        if energy.startswith(name):
+            rest = energy[len(name) :]
+            if not rest or not rest[0].isalnum() or rest in _AFTER_ENERGY or rest.startswith(_AFTER_ENERGY):
+                return factor
+            return None
+    return None
+
+
+def price_factor(unit: str | None, currency: str | None) -> float | None:
     """What turns a sensor's value into the price of 1 kWh in ``currency``;
     None when the unit is not surely that."""
     text = str(unit or "").replace(" ", "").lower()
@@ -136,8 +150,8 @@ def price_factor(unit: str | None, currency: str) -> float | None:
     money, slash, energy = text.partition("/")
     if not slash:
         return None
-    per = next((f for name, f in _PER_ENERGY if energy.startswith(name)), None)
-    if per is None:
+    per = _per_energy(energy)
+    if per is None or not currency:
         return None
     money = money.rstrip(".")
     names, hundredths = CURRENCY_NAMES.get(currency.upper(), ((), ()))

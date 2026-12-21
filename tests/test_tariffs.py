@@ -216,6 +216,10 @@ UNITS = [
     ("25", "p/kWh", "PLN", None),
     ("0.62", "PLN per kWh", "PLN", None),
     ("0.62", "xyz/kWh", "PLN", None),
+    ("150", "Öre/kWh", "NOK", None),  # Swedish öre (Nord Pool in SEK), not Norwegian øre
+    ("0.25", "EUR/Whatever", "EUR", None),
+    ("0.25", "EUR/wholesale", "EUR", None),
+    ("0.25", "EUR/kWh2", "EUR", None),
 ]
 
 
@@ -228,6 +232,13 @@ def test_price_from_a_sensor_in_any_unit(value, unit, currency, price):
     hass.states["sensor.x"] = State(value, unit)
     got = sensor_price(hass, "sensor.x")
     assert got == (None if price is None else pytest.approx(price))
+
+
+def test_currency_unknown_to_home_assistant_takes_no_unit_only():
+    from gnlt_charger.pricing import price_factor
+
+    assert price_factor("PLN/kWh", None) is None
+    assert price_factor(None, None) == 1.0
 
 
 def test_a_sensor_turned_to_a_wrong_unit_stops_being_used():
