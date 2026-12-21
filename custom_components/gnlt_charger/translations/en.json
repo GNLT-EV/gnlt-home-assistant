@@ -196,46 +196,85 @@
   "options": {
     "step": {
       "init": {
+        "title": "Settings",
+        "menu_options": {
+          "settings": "Charger",
+          "price": "Electricity price",
+          "periods": "Price periods",
+          "modbus": "Charger"
+        }
+      },
+      "settings": {
         "title": "Charger settings",
         "data": {
           "preset": "Charger version",
           "auto_start": "Start when the cable is connected",
           "resume_after_power_loss": "Continue charging after a power cut",
-          "meter_interval": "How often the charger sends readings, seconds",
-          "price": "Electricity price",
-          "night_price": "Night price",
-          "night_start": "Night tariff from",
-          "night_end": "Night tariff until"
+          "meter_interval": "How often the charger sends readings, seconds"
         },
         "data_description": {
           "auto_start": "Home Assistant starts the charge itself when you plug the cable into the car. Cannot be combined with the schedule: turning one on turns the other off.",
-          "resume_after_power_loss": "If the power goes off during charging, Home Assistant resumes charging when the power comes back, if the cable was not unplugged. Works with charger firmware 2.8 and newer.",
-          "price": "Price per 1 kWh. 0 — the cost is not calculated.",
-          "night_price": "For a two-zone tariff. 0 means a single tariff. Energy delivered at night is priced at this rate even if the charge started in the day."
+          "resume_after_power_loss": "If the power goes off during charging, Home Assistant resumes charging when the power comes back, if the cable was not unplugged. Works with charger firmware 2.8 and newer."
+        }
+      },
+      "price": {
+        "title": "Electricity price",
+        "description": "Prices are per 1 kWh, in the currency of Home Assistant ({currency}). Different prices at different times are set in «Price periods».",
+        "data": {
+          "price": "Base price",
+          "price_entity": "Price from a sensor",
+          "workday_entity": "Workday sensor"
         },
-        "description": "Prices are per 1 kWh, in the currency of Home Assistant ({currency})."
+        "data_description": {
+          "price": "Applies whenever no price period does. 0 and no periods — the cost is not calculated.",
+          "price_entity": "Optional. A sensor with the price of 1 kWh right now, for example from your supplier's or a spot-price integration. When chosen, the price is taken from it; the base price and the periods are not used.",
+          "workday_entity": "Optional. A sensor of the Workday integration: on the days it marks as days off (weekends, public holidays of your country) periods with «Days off» apply."
+        }
+      },
+      "periods": {
+        "title": "Price periods",
+        "description": "{periods}\n\nA period sets its price on the chosen days between two times. At any other time the base price applies.",
+        "menu_options": {
+          "period_add": "Add a period",
+          "period_pick": "Change or delete a period",
+          "periods_done": "Done"
+        }
+      },
+      "period_pick": {
+        "title": "Price periods",
+        "data": {
+          "period": "Period"
+        }
+      },
+      "period_edit": {
+        "title": "Price period",
+        "description": "Price per 1 kWh, in {currency}. Times belong to each chosen day: «22:00–06:00» on Monday means Monday before 06:00 and Monday from 22:00. The same time in both fields — the whole day.",
+        "data": {
+          "days": "Days",
+          "start": "From",
+          "end": "Until",
+          "period_price": "Price",
+          "delete": "Delete this period"
+        },
+        "data_description": {
+          "days": "On a day off by the Workday sensor, periods with «Days off» come first."
+        }
       },
       "modbus": {
         "title": "Charger settings (ModBus)",
-        "description": "Prices are per 1 kWh, in the currency of Home Assistant ({currency}). A new address or port reconnects the charger; all other settings apply at once.",
+        "description": "A new address or port reconnects the charger; all other settings apply at once.",
         "data": {
           "preset": "Charger version",
           "host": "IP address or host name",
           "port": "Port",
           "auto_start": "Start when the cable is connected",
           "resume_after_power_loss": "Continue charging after a power cut",
-          "price": "Electricity price",
-          "night_price": "Night price",
-          "night_start": "Night tariff from",
-          "night_end": "Night tariff until",
           "energy_source": "Energy counted from",
           "meter_interval": "How often Home Assistant reads the charger, seconds"
         },
         "data_description": {
           "auto_start": "Home Assistant starts the charge itself when you plug the cable into the car. Cannot be combined with the schedule: turning one on turns the other off.",
           "resume_after_power_loss": "If the charger restarts during a charge (for example after a power cut), Home Assistant starts the charge again.",
-          "price": "Price per 1 kWh. 0 — the cost is not calculated.",
-          "night_price": "For a two-zone tariff. 0 means a single tariff.",
           "energy_source": "Power over time (default) or the charger's own meter. Applies from the next charge."
         }
       },
@@ -299,7 +338,10 @@
       "site_no_members": "Choose at least one charger.",
       "site_grid_missing": "Choose a current sensor for every phase.",
       "site_grid_same": "Choose a different sensor for every phase.",
-      "site_power_same": "Grid power and PV power must be different sensors."
+      "site_power_same": "Grid power and PV power must be different sensors.",
+      "period_no_days": "Choose at least one day.",
+      "period_no_workday": "«Days off» need the Workday sensor: choose it in «Electricity price» first.",
+      "period_clash": "Overlaps a period with another price: {other}. Change the time or the days."
     }
   },
   "selector": {
@@ -330,6 +372,18 @@
         "1": "L1",
         "2": "L2",
         "3": "L3"
+      }
+    },
+    "price_days": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday",
+        "off": "Days off"
       }
     }
   },

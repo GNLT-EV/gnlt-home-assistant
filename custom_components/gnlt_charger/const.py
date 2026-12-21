@@ -31,18 +31,22 @@ CONF_SCHEDULE_DAYS = "schedule_days"  # all | weekdays | weekends
 CONF_SCHEDULE_STOP = "schedule_stop_at_end"
 
 # Tariff - set once in the settings of the charger.
-CONF_PRICE = "price"
-CONF_NIGHT_PRICE = "night_price"
-CONF_NIGHT_START = "night_start"
-CONF_NIGHT_END = "night_end"
+CONF_PRICE = "price"  # base price of 1 kWh
+CONF_PRICE_PERIODS = "price_periods"  # [{"days": ["mon", ...], "start": "HH:MM", "end": "HH:MM", "price": x}]
+CONF_PRICE_ENTITY = "price_entity"  # optional sensor with the price of 1 kWh now
+CONF_WORKDAY_ENTITY = "workday_entity"  # optional Workday binary sensor: "off" = a day off
+# Up to 0.2.11: one night price in one window every day (moved into a price period).
+LEGACY_NIGHT_PRICE = "night_price"
+LEGACY_NIGHT_START = "night_start"
+LEGACY_NIGHT_END = "night_end"
 
 DEFAULT_PORT = 9000
 DEFAULT_PRESET = "1_7"
 DEFAULT_METER_INTERVAL = 10
 DEFAULT_SCHEDULE_START = "23:00"
 DEFAULT_SCHEDULE_END = "07:00"
-DEFAULT_NIGHT_START = "23:00"
-DEFAULT_NIGHT_END = "07:00"
+LEGACY_NIGHT_START_DEFAULT = "23:00"
+LEGACY_NIGHT_END_DEFAULT = "07:00"
 
 # The path does not matter to the server; "/ocpp/" keeps the address familiar
 # to people who connected chargers to the GNLT platform before.

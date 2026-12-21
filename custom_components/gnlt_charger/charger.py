@@ -880,8 +880,7 @@ class Charger:
 
     @property
     def tariff_set(self) -> bool:
-        tariff = self.settings.tariff
-        return tariff.price > 0 or bool(tariff.night_price)
+        return self.settings.tariff.is_set
 
     def price_now(self) -> float:
         return self.settings.tariff.price_at(self._local(_now()))

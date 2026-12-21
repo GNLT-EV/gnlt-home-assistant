@@ -257,7 +257,7 @@ def test_address_change_unexpected_error_reloads(monkeypatch):
         hass = await make_hass()
         try:
             entry, rt = await _loaded(hass, server.port)
-            schema = (await options_flow(hass, entry).async_step_init())["data_schema"].schema
+            schema = (await options_flow(hass, entry).async_step_modbus())["data_schema"].schema
             defaults = {str(k): k.default() for k in schema}
 
             async def boom(*args, **kwargs):

@@ -239,7 +239,7 @@ class ModbusRuntime:
         self.station.timing.poll_s = poll_interval(self.entry)
         self.commander.options = self.command_options()
         self.meter.set_source(energy_source(self.entry))
-        self.meter.tariff = settings_from_entry(self.entry).tariff
+        self.meter.tariff = settings_from_entry(self.entry, self.hass).tariff
         self.meter.p_max_w = p_max_w(preset)
         self.async_update()
 
@@ -279,7 +279,7 @@ def build_runtime(
     )
     meter = EnergyMeter(
         source=energy_source(entry),
-        tariff=settings_from_entry(entry).tariff,
+        tariff=settings_from_entry(entry, hass).tariff,
         tz_name=str(hass.config.time_zone),
         p_max_w=p_max_w(preset),
         name=serial,

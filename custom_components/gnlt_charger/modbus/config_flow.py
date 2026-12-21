@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -42,29 +42,23 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
-    TimeSelector,
 )
 
 from ..const import (
     CONF_AUTO_START,
     CONF_METER_INTERVAL,
-    CONF_NIGHT_END,
-    CONF_NIGHT_PRICE,
-    CONF_NIGHT_START,
     CONF_PORT,
     CONF_PRESET,
-    CONF_PRICE,
     CONF_RESUME,
     CONF_SCHEDULE,
     CONF_SERIAL,
     CONF_TRANSPORT,
     DEFAULT_METER_INTERVAL,
-    DEFAULT_NIGHT_END,
-    DEFAULT_NIGHT_START,
     DEFAULT_PRESET,
     DOMAIN,
     TRANSPORT_MODBUS,
 )
+from ..price_flow import PriceOptionsMixin
 from ..protocol import AC_PRESETS, preset_from_station, preset_key
 from . import const as C
 from .client import ModbusClient, ModbusError, ModbusExceptionError, ModbusTimeoutError
@@ -379,9 +373,9 @@ async def async_step_model(flow: Any, user_input: dict[str, Any] | None) -> Conf
 # --- options -------------------------------------------------------------
 
 
-class ModbusOptionsFlow(OptionsFlow):
+class ModbusOptionsFlow(PriceOptionsMixin):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return await self.async_step_modbus()
+        return self.async_show_menu(step_id="init", menu_options=["modbus", "price", "periods"])
 
     async def async_step_modbus(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         entry: ConfigEntry = self.config_entry
@@ -395,8 +389,6 @@ class ModbusOptionsFlow(OptionsFlow):
                 errors[CONF_HOST] = "mb_host_empty"
             if not errors:
                 options = {**entry.options, **values}
-                if not values.get(CONF_NIGHT_PRICE):
-                    options.pop(CONF_NIGHT_PRICE, None)  # 0 = a single tariff (OCPP)
                 if values.get(CONF_AUTO_START):
                     options[CONF_SCHEDULE] = False  # the two exclude each other
                 if (host, port) != (str(entry.data.get(CONF_HOST)), entry_port(entry)):
@@ -411,7 +403,6 @@ class ModbusOptionsFlow(OptionsFlow):
             step_id="modbus",
             data_schema=self._schema(current),
             errors=errors,
-            description_placeholders={"currency": self.hass.config.currency},
         )
 
     async def _change_address(self, entry: ConfigEntry, host: str, port: int, options: dict[str, Any]) -> str | None:
@@ -464,9 +455,6 @@ class ModbusOptionsFlow(OptionsFlow):
         return None
 
     def _schema(self, current: dict[str, Any]) -> vol.Schema:
-        night = current.get(CONF_NIGHT_PRICE)
-        price_selector = NumberSelector(NumberSelectorConfig(min=0, max=100, step="any", mode=NumberSelectorMode.BOX))
-
         source = current.get(CONF_ENERGY_SOURCE)
         fields: dict[Any, Any] = {
             vol.Required(CONF_PRESET, default=current.get(CONF_PRESET, DEFAULT_PRESET)): _preset_selector(),
@@ -476,10 +464,6 @@ class ModbusOptionsFlow(OptionsFlow):
             vol.Required(CONF_PORT, default=int(current.get(CONF_PORT) or C.PORT)): _port_selector(),
             vol.Required(CONF_AUTO_START, default=bool(current.get(CONF_AUTO_START, False))): BooleanSelector(),
             vol.Required(CONF_RESUME, default=bool(current.get(CONF_RESUME, False))): BooleanSelector(),
-            vol.Required(CONF_PRICE, default=float(current.get(CONF_PRICE) or 0)): price_selector,
-            vol.Required(CONF_NIGHT_PRICE, default=float(night or 0)): price_selector,
-            vol.Required(CONF_NIGHT_START, default=current.get(CONF_NIGHT_START, DEFAULT_NIGHT_START)): TimeSelector(),
-            vol.Required(CONF_NIGHT_END, default=current.get(CONF_NIGHT_END, DEFAULT_NIGHT_END)): TimeSelector(),
             vol.Required(
                 CONF_ENERGY_SOURCE, default=source if source in SOURCES else DEFAULT_SOURCE
             ): SelectSelector(

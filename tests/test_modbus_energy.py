@@ -475,7 +475,7 @@ def test_reg72_not_in_totals():
 def test_deltas_priced_at_time():
     """A night price from 23:00: the energy before is priced at the day price,
     the energy after at the night price - each delta at its own moment."""
-    tariff = logic.Tariff(price=1.0, night_price=0.5, night_start_min=23 * 60, night_end_min=7 * 60)
+    tariff = logic.Tariff(price=1.0, periods=(logic.PricePeriod(logic.WEEKDAYS, 23 * 60, 7 * 60, 0.5),))
     wall = Wall(datetime(2026, 11, 19, 22, 58, tzinfo=UTC))
     m = EnergyMeter(tariff=tariff, wall=wall)
 
@@ -1068,7 +1068,7 @@ def test_m7_status6_inside_phase_switch():
 
 
 def test_m8_late_step_priced_at_charge_end():
-    tariff = logic.Tariff(price=1.0, night_price=0.5, night_start_min=23 * 60, night_end_min=7 * 60)
+    tariff = logic.Tariff(price=1.0, periods=(logic.PricePeriod(logic.WEEKDAYS, 23 * 60, 7 * 60, 0.5),))
     wall = Wall(datetime(2026, 11, 19, 22, 40, tzinfo=UTC))
     m = EnergyMeter(source="register", tariff=tariff, wall=wall)
 

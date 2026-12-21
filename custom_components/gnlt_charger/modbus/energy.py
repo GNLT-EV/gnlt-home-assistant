@@ -423,7 +423,7 @@ class EnergyMeter:
 
     @property
     def tariff_set(self) -> bool:
-        return self.tariff.price > 0 or bool(self.tariff.night_price)
+        return self.tariff.is_set
 
     @property
     def total_energy_wh(self) -> float:
@@ -650,8 +650,8 @@ class EnergyMeter:
         source of its record (outside records: ``source``, else the option)."""
         if wh <= 0 or path != (rec.source if rec is not None else (source or self.source)):
             return
-        # Priced at its own moment: a night tariff starting mid-charge
-        # prices the later energy at the night price.
+        # Priced at its own moment: a price period starting mid-charge
+        # prices the later energy at its price.
         cost = wh / 1000.0 * self.tariff.price_at(local)
         self.totals.add(wh, cost, local)
         self.total_wh += wh

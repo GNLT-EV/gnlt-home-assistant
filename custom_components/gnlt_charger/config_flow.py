@@ -49,7 +49,6 @@ from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
-    TimeSelector,
 )
 from homeassistant.util import dt as dt_util
 
@@ -60,18 +59,12 @@ from .const import (
     CONF_IDENTITY,
     CONF_KIND,
     CONF_METER_INTERVAL,
-    CONF_NIGHT_END,
-    CONF_NIGHT_PRICE,
-    CONF_NIGHT_START,
     CONF_PORT,
     CONF_PRESET,
-    CONF_PRICE,
     CONF_RESUME,
     CONF_SCHEDULE,
     CONF_TRANSPORT,
     DEFAULT_METER_INTERVAL,
-    DEFAULT_NIGHT_END,
-    DEFAULT_NIGHT_START,
     DEFAULT_PORT,
     DEFAULT_PRESET,
     DOMAIN,
@@ -79,6 +72,7 @@ from .const import (
     OCPP_PATH,
     TRANSPORT_MODBUS,
 )
+from .price_flow import PriceOptionsMixin
 from .protocol import (
     AC_PRESETS,
     MAX_URL_BYTES,
@@ -149,6 +143,7 @@ async def _lan_address(hass: Any) -> str:
 
 class GnltConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    MINOR_VERSION = 2  # 1.2: night price -> price periods (async_migrate_entry)
 
     def __init__(self) -> None:
         self._address: str | None = None
@@ -555,37 +550,27 @@ BLE_ERRORS = {
 BLE_DEAD_ENDS = {"ble_not_charger", "firmware_too_old"}
 
 
-class GnltOptionsFlow(OptionsFlow):
+class GnltOptionsFlow(PriceOptionsMixin):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=["settings", "price", "periods"])
+
+    async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             data = {**self.config_entry.options, **user_input}
-            # 0 means "a single tariff": an optional number box lost its label in
-            # the Home Assistant form, so the field is required and zero is "none".
-            if not user_input.get(CONF_NIGHT_PRICE):
-                data.pop(CONF_NIGHT_PRICE, None)
             if user_input.get(CONF_AUTO_START):
                 data[CONF_SCHEDULE] = False  # the two exclude each other
             return self.async_create_entry(data=data)
         current = {**self.config_entry.data, **self.config_entry.options}
-        night = current.get(CONF_NIGHT_PRICE)
-        price_selector = NumberSelector(NumberSelectorConfig(min=0, max=100, step="any", mode=NumberSelectorMode.BOX))
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_PRESET, default=current.get(CONF_PRESET, DEFAULT_PRESET)): _preset_selector(),
                     vol.Required(CONF_AUTO_START, default=current.get(CONF_AUTO_START, False)): BooleanSelector(),
                     vol.Required(CONF_RESUME, default=current.get(CONF_RESUME, False)): BooleanSelector(),
-                    vol.Required(CONF_PRICE, default=float(current.get(CONF_PRICE) or 0)): price_selector,
-                    vol.Required(CONF_NIGHT_PRICE, default=float(night or 0)): price_selector,
-                    vol.Required(
-                        CONF_NIGHT_START, default=current.get(CONF_NIGHT_START, DEFAULT_NIGHT_START)
-                    ): TimeSelector(),
-                    vol.Required(CONF_NIGHT_END, default=current.get(CONF_NIGHT_END, DEFAULT_NIGHT_END)): TimeSelector(),
                     vol.Required(
                         CONF_METER_INTERVAL, default=current.get(CONF_METER_INTERVAL, DEFAULT_METER_INTERVAL)
                     ): NumberSelector(NumberSelectorConfig(min=10, max=60, step=5, mode=NumberSelectorMode.SLIDER)),
                 }
             ),
-            description_placeholders={"currency": self.hass.config.currency},
         )

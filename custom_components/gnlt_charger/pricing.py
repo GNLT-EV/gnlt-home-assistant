@@ -1,0 +1,150 @@
+"""The electricity price, as the owner set it in Home Assistant.
+
+* options <-> ``logic.Tariff`` (base price, price periods, optional sensors);
+* what Home Assistant knows now: the price sensor and the Workday sensor;
+* settings of 0.2.11 and older (one night price) become one price period.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_OFF, STATE_ON
+from homeassistant.core import HomeAssistant
+
+from .const import (
+    CONF_PRICE,
+    CONF_PRICE_ENTITY,
+    CONF_PRICE_PERIODS,
+    CONF_WORKDAY_ENTITY,
+    LEGACY_NIGHT_END,
+    LEGACY_NIGHT_END_DEFAULT,
+    LEGACY_NIGHT_PRICE,
+    LEGACY_NIGHT_START,
+    LEGACY_NIGHT_START_DEFAULT,
+)
+from .logic import PERIOD_DAYS, WEEKDAYS, LiveInputs, PricePeriod, Tariff
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def minutes(value: Any, default: str) -> int:
+    """"23:00" or "23:00:00" -> 1380."""
+    text = str(value or default)
+    try:
+        hh, mm = (int(x) for x in text.split(":")[:2])
+    except ValueError:
+        hh, mm = (int(x) for x in default.split(":"))
+    return (hh % 24) * 60 + mm % 60
+
+
+def hhmm(value: Any) -> str:
+    m = minutes(value, "00:00")
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def period_from_option(item: Mapping[str, Any]) -> PricePeriod:
+    days = tuple(d for d in PERIOD_DAYS if d in item["days"])  # the order of the week
+    if not days:
+        raise ValueError("no days")
+    return PricePeriod(days, minutes(item["start"], "00:00"), minutes(item["end"], "00:00"), float(item["price"]))
+
+
+def tariff_from_options(opts: Mapping[str, Any]) -> Tariff:
+    periods = []
+    for item in opts.get(CONF_PRICE_PERIODS) or []:
+        try:
+            periods.append(period_from_option(item))
+        except (KeyError, TypeError, ValueError):
+            _LOGGER.warning("price period %s skipped: not readable", item)
+    return Tariff(
+        price=float(opts.get(CONF_PRICE) or 0.0),
+        periods=tuple(periods),
+        price_entity=opts.get(CONF_PRICE_ENTITY) or None,
+        workday_entity=opts.get(CONF_WORKDAY_ENTITY) or None,
+    )
+
+
+def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
+    """0.2.11 and older: "night price" in one window, every day -> one period
+    on every day. The window means the same in both: the hours of each
+    calendar day (``end < start`` - evening and morning; ``start == end`` -
+    the whole day), so every Wh is priced exactly as before."""
+    out = dict(opts)
+    night = out.pop(LEGACY_NIGHT_PRICE, None)
+    start = out.pop(LEGACY_NIGHT_START, None)
+    end = out.pop(LEGACY_NIGHT_END, None)
+    if night in (None, "") or CONF_PRICE_PERIODS in out:
+        return out
+    out[CONF_PRICE_PERIODS] = [
+        {
+            "days": list(WEEKDAYS),
+            "start": hhmm(start or LEGACY_NIGHT_START_DEFAULT),
+            "end": hhmm(end or LEGACY_NIGHT_END_DEFAULT),
+            "price": float(night),
+        }
+    ]
+    return out
+
+
+def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
+    """Price of 1 kWh from any sensor (spot-price integrations, a template, an
+    input_number). A price per MWh is turned into per kWh; anything not a
+    finite number (unknown, unavailable) is None. Negative prices are real."""
+    state = hass.states.get(entity_id)
+    if state is None:
+        return None
+    try:
+        value = float(state.state)
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    unit = str(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or "").replace(" ", "").lower()
+    if unit.endswith("/mwh"):
+        value /= 1000
+    elif unit.endswith("/wh"):
+        value *= 1000
+    return value
+
+
+def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
+    """The sensors read at the moment of every priced portion of energy.
+
+    * Price sensor without a value (unknown after a restart, a broken
+      integration): its last good value; none yet - the own prices.
+    * Workday sensor: it tells about TODAY only, so every day it was seen is
+      remembered - a late final reading of the charge is priced by its own day."""
+    if not tariff.price_entity and not tariff.workday_entity:
+        return None
+    last_price: list[float | None] = [None]
+    days_off: dict[date, bool] = {}
+
+    def inputs(local: datetime) -> tuple[float | None, bool]:
+        price = None
+        if tariff.price_entity:
+            value = sensor_price(hass, tariff.price_entity)
+            if value is not None:
+                last_price[0] = value
+            price = last_price[0]
+        day_off = False
+        if tariff.workday_entity:
+            state = hass.states.get(tariff.workday_entity)
+            today = datetime.now(local.tzinfo).date()
+            if state is not None and state.state in (STATE_ON, STATE_OFF):
+                days_off[today] = state.state == STATE_OFF
+                for old in [d for d in days_off if d < today - timedelta(days=7)]:
+                    del days_off[old]
+            day_off = days_off.get(local.date(), False)
+        return price, day_off
+
+    return inputs
+
+
+def bind(hass: HomeAssistant, tariff: Tariff) -> Tariff:
+    tariff.live = live_inputs(hass, tariff)
+    return tariff

@@ -240,11 +240,12 @@ def test_options_flow_fields():
             flow = options_flow(hass, entry)
             assert isinstance(flow, mbcf.ModbusOptionsFlow)
             result = await flow.async_step_init()
+            assert result["type"] == "menu" and result["menu_options"] == ["modbus", "price", "periods"]
+            result = await flow.async_step_modbus()
             assert result["step_id"] == "modbus"
             fields = {str(k) for k in result["data_schema"].schema}
             assert fields == {
-                "preset", "host", "port", "auto_start", "resume_after_power_loss", "price", "night_price",
-                "night_start", "night_end", "energy_source", "meter_interval",
+                "preset", "host", "port", "auto_start", "resume_after_power_loss", "energy_source", "meter_interval",
             }
             defaults = {str(k): k.default() for k in result["data_schema"].schema}
             assert defaults["energy_source"] == "integral"
@@ -256,7 +257,7 @@ def test_options_flow_fields():
             assert "host" not in result["data"] and "port" not in result["data"]
             # The same fields again ("skip 10.1-15.9 A" removed).
             hass.config_entries.async_update_entry(entry, options=result["data"])
-            result = await options_flow(hass, entry).async_step_init()
+            result = await options_flow(hass, entry).async_step_modbus()
             defaults = {str(k): k.default() for k in result["data_schema"].schema}
             assert "skip_10_16" not in defaults and "phase_switch_while_charging" not in defaults
         finally:
@@ -275,7 +276,7 @@ def test_reconfigure_same_peer_no_reload_other_serial_refused():
             assert await setup(hass, entry)
             rt = entry.runtime_data
             await wait_for(lambda: rt.station.snapshot.time is not None, 10)
-            defaults = {str(k): k.default() for k in (await options_flow(hass, entry).async_step_init())["data_schema"].schema}
+            defaults = {str(k): k.default() for k in (await options_flow(hass, entry).async_step_modbus())["data_schema"].schema}
             # Same station by name: kept on the running socket, no reload.
             result = await options_flow(hass, entry).async_step_modbus({**defaults, "host": "localhost"})
             assert result["type"] == "create_entry"
