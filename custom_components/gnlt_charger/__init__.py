@@ -229,6 +229,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool
             # even when no energy flows.
             await charger.schedule_tick()
             charger.roll_totals()
+            charger.refresh_price()
 
         # At second 0 of every minute: the schedule is set in minutes, so the charge
         # starts and stops within a second of the window's edge (every 30 s from

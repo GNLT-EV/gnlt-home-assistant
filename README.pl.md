@@ -171,7 +171,9 @@ Ceny podaje się za 1 kWh, w walucie ustawionej w Home Assistancie.
   [Workday](https://www.home-assistant.io/integrations/workday/) dla swojego kraju i wybierz jej czujnik w
   **Cenie energii elektrycznej**; w dni, które oznacza jako wolne, najpierw obowiązują okresy z „Dniami wolnymi”.
 - **Cena z czujnika** — jeśli Home Assistant ma już bieżącą cenę (integracja Twojego sprzedawcy energii, ceny giełdowe
-  lub własny szablon), wybierz ten czujnik; cena podstawowa i okresy nie są wtedy używane.
+  lub własny szablon), wybierz ten czujnik; cena jest wtedy pobierana z niego. Dopóki czujnik nie ma jeszcze wartości (np. tuż po ponownym
+  uruchomieniu), obowiązują cena podstawowa i okresy. Czujnik musi podawać cenę w głównej jednostce waluty (np. PLN/kWh,
+  a nie gr/kWh).
 - Każda porcja energii jest liczona według ceny z chwili, w której została dostarczona: ładowanie, które przechodzi
   z jednego okresu w drugi, jest liczone według obu cen.
 

@@ -21,6 +21,7 @@ from .const import (
     CONF_PRICE_ENTITY,
     CONF_PRICE_PERIODS,
     CONF_WORKDAY_ENTITY,
+    DOMAIN,
     LEGACY_NIGHT_END,
     LEGACY_NIGHT_END_DEFAULT,
     LEGACY_NIGHT_PRICE,
@@ -73,22 +74,33 @@ def migrate_options(opts: Mapping[str, Any]) -> dict[str, Any]:
     """0.2.11 and older: "night price" in one window, every day -> one period
     on every day. The window means the same in both: the hours of each
     calendar day (``end < start`` - evening and morning; ``start == end`` -
-    the whole day), so every Wh is priced exactly as before."""
+    the whole day), so every Wh is priced exactly as before.
+
+    The old keys stay: nothing reads them any more, and a downgrade to 0.2.11
+    keeps its night price."""
     out = dict(opts)
-    night = out.pop(LEGACY_NIGHT_PRICE, None)
-    start = out.pop(LEGACY_NIGHT_START, None)
-    end = out.pop(LEGACY_NIGHT_END, None)
+    night = out.get(LEGACY_NIGHT_PRICE)
     if night in (None, "") or CONF_PRICE_PERIODS in out:
         return out
     out[CONF_PRICE_PERIODS] = [
         {
             "days": list(WEEKDAYS),
-            "start": hhmm(start or LEGACY_NIGHT_START_DEFAULT),
-            "end": hhmm(end or LEGACY_NIGHT_END_DEFAULT),
+            "start": hhmm(out.get(LEGACY_NIGHT_START) or LEGACY_NIGHT_START_DEFAULT),
+            "end": hhmm(out.get(LEGACY_NIGHT_END) or LEGACY_NIGHT_END_DEFAULT),
             "price": float(night),
         }
     ]
     return out
+
+
+# Units of a price in hundredths of a currency (cents, groszy, öre...): read
+# as they are they would be 100 times too high; the options form refuses them.
+MINOR_UNITS = ("c", "ct", "cent", "cents", "gr", "öre", "øre", "p", "pence", "bani", "kop", "kopecks", "haléř", "fillér")
+
+
+def minor_unit(unit: str | None) -> bool:
+    head = str(unit or "").replace(" ", "").lower().split("/")[0]
+    return head in MINOR_UNITS
 
 
 def sensor_price(hass: HomeAssistant, entity_id: str) -> float | None:
@@ -116,21 +128,24 @@ def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
     """The sensors read at the moment of every priced portion of energy.
 
     * Price sensor without a value (unknown after a restart, a broken
-      integration): its last good value; none yet - the own prices.
+      integration): its last good value, kept across changes of the options;
+      none yet - the base price and the periods.
     * Workday sensor: it tells about TODAY only, so every day it was seen is
-      remembered - a late final reading of the charge is priced by its own day."""
+      remembered - a late final reading of the charge is priced by its own day
+      (not across a restart of Home Assistant: then a weekday).
+    """
     if not tariff.price_entity and not tariff.workday_entity:
         return None
-    last_price: list[float | None] = [None]
-    days_off: dict[date, bool] = {}
+    memory: dict[str, Any] = hass.data.setdefault(f"{DOMAIN}_live_prices", {})
+    days_off: dict[date, bool] = memory.setdefault(f"days_off:{tariff.workday_entity}", {})
 
     def inputs(local: datetime) -> tuple[float | None, bool]:
         price = None
         if tariff.price_entity:
             value = sensor_price(hass, tariff.price_entity)
             if value is not None:
-                last_price[0] = value
-            price = last_price[0]
+                memory[tariff.price_entity] = value
+            price = memory.get(tariff.price_entity)
         day_off = False
         if tariff.workday_entity:
             state = hass.states.get(tariff.workday_entity)

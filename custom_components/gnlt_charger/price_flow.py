@@ -13,6 +13,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -28,9 +29,15 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.translation import async_get_translations
 
-from .const import CONF_PRICE, CONF_PRICE_ENTITY, CONF_PRICE_PERIODS, CONF_WORKDAY_ENTITY, DOMAIN
+from .const import (
+    CONF_PRICE,
+    CONF_PRICE_ENTITY,
+    CONF_PRICE_PERIODS,
+    CONF_WORKDAY_ENTITY,
+    DOMAIN,
+)
 from .logic import DAY_OFF, PERIOD_DAYS, WEEKDAYS, periods_clash
-from .pricing import hhmm, period_from_option
+from .pricing import hhmm, minor_unit, period_from_option
 
 PRICE_BOX = NumberSelector(NumberSelectorConfig(min=0, max=100, step="any", mode=NumberSelectorMode.BOX))
 DAYS = "days"
@@ -93,11 +100,21 @@ class PriceOptionsMixin(OptionsFlow):
     # --- electricity price -------------------------------------------------------
 
     async def async_step_price(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        placeholders = {"currency": self.hass.config.currency, "unit": ""}
         if user_input is not None:
             drop = tuple(k for k in (CONF_PRICE_ENTITY, CONF_WORKDAY_ENTITY) if not user_input.get(k))
-            self._save({k: v for k, v in user_input.items() if k not in drop}, drop)
-            return self.async_create_entry(data=self.config_entry.options)
-        current = self._opts()
+            sensor = self.hass.states.get(user_input.get(CONF_PRICE_ENTITY) or "")
+            unit = sensor.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if sensor else None
+            if minor_unit(unit):
+                errors[CONF_PRICE_ENTITY] = "price_minor_unit"
+                placeholders["unit"] = str(unit)
+            if CONF_WORKDAY_ENTITY in drop and any(DAY_OFF in p.get(DAYS, ()) for p in self._periods()):
+                errors[CONF_WORKDAY_ENTITY] = "workday_in_use"
+            if not errors:
+                self._save({k: v for k, v in user_input.items() if k not in drop}, drop)
+                return self.async_create_entry(data=self.config_entry.options)
+        current = {**self._opts(), **(user_input or {})}
         return self.async_show_form(
             step_id="price",
             data_schema=vol.Schema(
@@ -111,7 +128,8 @@ class PriceOptionsMixin(OptionsFlow):
                     ): EntitySelector(EntitySelectorConfig(domain="binary_sensor", integration="workday")),
                 }
             ),
-            description_placeholders={"currency": self.hass.config.currency},
+            errors=errors,
+            description_placeholders=placeholders,
         )
 
     # --- price periods -----------------------------------------------------------
