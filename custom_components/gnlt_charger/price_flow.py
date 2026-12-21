@@ -39,7 +39,8 @@ from .const import (
 from .logic import DAY_OFF, PERIOD_DAYS, WEEKDAYS, periods_clash
 from .pricing import hhmm, minor_unit, period_from_option
 
-PRICE_BOX = NumberSelector(NumberSelectorConfig(min=0, max=100, step="any", mode=NumberSelectorMode.BOX))
+# No upper limit: a kWh costs under 1 in EUR or PLN, tens to thousands in HUF, JPY, KRW, IDR.
+PRICE_BOX = NumberSelector(NumberSelectorConfig(min=0, step="any", mode=NumberSelectorMode.BOX))
 DAYS = "days"
 START = "start"
 END = "end"
