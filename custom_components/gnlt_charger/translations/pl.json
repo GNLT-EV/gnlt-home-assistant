@@ -109,25 +109,74 @@
   "options": {
     "step": {
       "init": {
+        "title": "Ustawienia",
+        "menu_options": {
+          "settings": "Ładowarka",
+          "price": "Cena energii elektrycznej",
+          "periods": "Okresy cenowe"
+        }
+      },
+      "settings": {
         "title": "Ustawienia ładowarki",
         "data": {
           "preset": "Wersja ładowarki",
           "auto_start": "Start po podłączeniu kabla",
           "resume_after_power_loss": "Kontynuuj ładowanie po zaniku zasilania",
-          "meter_interval": "Co ile sekund ładowarka wysyła odczyty",
-          "price": "Cena energii elektrycznej",
-          "night_price": "Cena nocna",
-          "night_start": "Taryfa nocna od",
-          "night_end": "Taryfa nocna do"
+          "meter_interval": "Co ile sekund ładowarka wysyła odczyty"
         },
         "data_description": {
           "auto_start": "Home Assistant sam rozpoczyna ładowanie, gdy podłączysz kabel do samochodu. Nie działa razem z harmonogramem: włączenie jednej opcji wyłącza drugą.",
-          "resume_after_power_loss": "Jeśli podczas ładowania zabraknie prądu, Home Assistant wznowi ładowanie po jego powrocie, o ile kabel nie został odłączony. Działa z oprogramowaniem ładowarki w wersji 2.8 lub nowszej.",
-          "price": "Cena za 1 kWh. 0 — koszt nie jest obliczany.",
-          "night_price": "Dla taryfy dwustrefowej. 0 oznacza taryfę jednostrefową. Energia dostarczona w nocy jest liczona według tej ceny, nawet jeśli ładowanie zaczęło się w dzień."
+          "resume_after_power_loss": "Jeśli podczas ładowania zabraknie prądu, Home Assistant wznowi ładowanie po jego powrocie, o ile kabel nie został odłączony. Działa z oprogramowaniem ładowarki w wersji 2.8 lub nowszej."
+        }
+      },
+      "price": {
+        "title": "Cena energii elektrycznej",
+        "description": "Ceny podane są za 1 kWh, w walucie ustawionej w Home Assistant ({currency}). Różne ceny o różnych porach ustawia się w „Okresach cenowych”.",
+        "data": {
+          "price": "Cena podstawowa",
+          "price_entity": "Cena z czujnika",
+          "workday_entity": "Czujnik dni roboczych"
         },
-        "description": "Ceny podane są za 1 kWh, w walucie ustawionej w Home Assistant ({currency})."
+        "data_description": {
+          "price": "Obowiązuje zawsze, gdy nie obowiązuje żaden okres cenowy. 0 i brak okresów — koszt nie jest obliczany.",
+          "price_entity": "Opcjonalnie. Czujnik z bieżącą ceną 1 kWh, np. z integracji Twojego sprzedawcy energii lub z cenami giełdowymi. Po jego wybraniu cena jest pobierana z czujnika; cena podstawowa i okresy nie są używane.",
+          "workday_entity": "Opcjonalnie. Czujnik integracji Workday: w dni, które oznacza jako wolne (weekendy, święta Twojego kraju), obowiązują okresy z „Dniami wolnymi”."
+        }
+      },
+      "periods": {
+        "title": "Okresy cenowe",
+        "description": "{periods}\n\nOkres ustala swoją cenę w wybrane dni między dwiema godzinami. W pozostałym czasie obowiązuje cena podstawowa.",
+        "menu_options": {
+          "period_add": "Dodaj okres",
+          "period_pick": "Zmień lub usuń okres",
+          "periods_done": "Gotowe"
+        }
+      },
+      "period_pick": {
+        "title": "Okresy cenowe",
+        "data": {
+          "period": "Okres"
+        }
+      },
+      "period_edit": {
+        "title": "Okres cenowy",
+        "description": "Cena za 1 kWh, w {currency}. Godziny dotyczą każdego wybranego dnia: „22:00–06:00” w poniedziałek oznacza poniedziałek przed 06:00 i poniedziałek od 22:00. Ta sama godzina w obu polach — cały dzień.",
+        "data": {
+          "days": "Dni",
+          "start": "Od",
+          "end": "Do",
+          "period_price": "Cena",
+          "delete": "Usuń ten okres"
+        },
+        "data_description": {
+          "days": "W dzień wolny według czujnika dni roboczych najpierw obowiązują okresy z „Dniami wolnymi”."
+        }
       }
+    },
+    "error": {
+      "period_no_days": "Wybierz co najmniej jeden dzień.",
+      "period_no_workday": "„Dni wolne” wymagają czujnika dni roboczych: najpierw wybierz go w „Cenie energii elektrycznej”.",
+      "period_clash": "Pokrywa się z okresem o innej cenie: {other}. Zmień godziny lub dni."
     }
   },
   "selector": {
@@ -138,6 +187,18 @@
         "1_11": "Jednofazowa 11 kW — 48 A",
         "3_11": "Trójfazowa 11 kW — 3 × 16 A",
         "3_22": "Trójfazowa 22 kW — 3 × 32 A"
+      }
+    },
+    "price_days": {
+      "options": {
+        "mon": "Poniedziałek",
+        "tue": "Wtorek",
+        "wed": "Środa",
+        "thu": "Czwartek",
+        "fri": "Piątek",
+        "sat": "Sobota",
+        "sun": "Niedziela",
+        "off": "Dni wolne"
       }
     }
   },

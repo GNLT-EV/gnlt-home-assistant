@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -885,12 +886,13 @@ def clamp_current(amps: float, max_a: int) -> int:
 #
 # Same rules as the GNLT platform:
 #   * a window is given in minutes of the local day; ``end <= start`` means it
-#     crosses midnight and ends the next day; the day filter applies to the day
-#     the window STARTS;
+#     crosses midnight and ends the next day; the day filter of the schedule
+#     applies to the day the window STARTS (a price period: to the day of the
+#     moment priced, see ``PricePeriod``);
 #   * a scheduled start needs the cable in the car and no charge running, and is
 #     repeated at most every 3 minutes;
 #   * every portion of energy is priced at the moment it was delivered - a charge
-#     that runs from the day into the night tariff is paid at both prices.
+#     that runs from one price period into another is paid at both prices.
 
 DAY_SCOPES = ("all", "weekdays", "weekends")
 
@@ -954,19 +956,96 @@ def plugged_idle(status: str | None, previous: str | None) -> bool:
     return status == "Finishing" and not is_real_finishing(status, previous)
 
 
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+DAY_OFF = "off"  # a day off by the Workday sensor the owner chose (weekend, public holiday)
+PERIOD_DAYS = (*WEEKDAYS, DAY_OFF)
+
+
+def _in_hours(start_min: int, end_min: int, minute: int) -> bool:
+    """Hours of ONE calendar day: ``start == end`` is the whole day, ``end < start``
+    is the evening from ``start`` plus the morning before ``end``."""
+    if start_min == end_min:
+        return True
+    if start_min < end_min:
+        return start_min <= minute < end_min
+    return minute >= start_min or minute < end_min
+
+
+@dataclass(frozen=True)
+class PricePeriod:
+    """One price on chosen days between two times of the day.
+
+    Unlike the schedule window, a period belongs to the calendar day of the
+    moment priced: "Mon-Fri 22:00-06:00" is every Mon-Fri evening from 22:00
+    and every Mon-Fri morning until 06:00 - as tariffs are written."""
+
+    days: tuple[str, ...]
+    start_min: int
+    end_min: int
+    price: float
+
+    def on_day(self, weekday: int, day_off: bool) -> bool:
+        return WEEKDAYS[weekday] in self.days or (day_off and DAY_OFF in self.days)
+
+    def covers(self, local: datetime, day_off: bool = False) -> bool:
+        return self.on_day(local.weekday(), day_off) and _in_hours(
+            self.start_min, self.end_min, local.hour * 60 + local.minute
+        )
+
+
+def periods_clash(a: PricePeriod, b: PricePeriod) -> bool:
+    """Two periods with different prices meet on the same weekday at the same
+    minute - the price there would depend on their order. "Days off" are not
+    compared with weekdays: on a day off they come first (``Tariff.own_price_at``)."""
+    if a.price == b.price:
+        return False
+    if not set(a.days) & set(b.days):
+        return False
+    # Minute by minute is exact and cheap: 1 440 checks once per saved form.
+    return any(
+        _in_hours(a.start_min, a.end_min, m) and _in_hours(b.start_min, b.end_min, m) for m in range(1440)
+    )
+
+
+# What Home Assistant knows at the moment: the price from the owner's price
+# sensor (None - no sensor or no usable value) and whether the day of
+# ``local`` is a day off by the Workday sensor.
+LiveInputs = Callable[[datetime], tuple[float | None, bool]]
+
+
 @dataclass
 class Tariff:
-    """Price of 1 kWh: the base price, optionally a second (night) price in a window."""
+    """Price of 1 kWh: a price sensor if the owner chose one; otherwise the
+    first price period that covers the moment, else the base price."""
 
     price: float = 0.0
-    night_price: float | None = None
-    night_start_min: int = 23 * 60
-    night_end_min: int = 7 * 60
+    periods: tuple[PricePeriod, ...] = ()
+    price_entity: str | None = None
+    workday_entity: str | None = None
+
+    def __post_init__(self) -> None:
+        # Set by Home Assistant; not a field, so it stays out of asdict()/diagnostics.
+        self.live: LiveInputs | None = None
+
+    @property
+    def is_set(self) -> bool:
+        """Anything to price with. Without it the money sensors are "unknown",
+        not 0.00 (zero reads as "charging is free")."""
+        return bool(self.price_entity) or self.price > 0 or any(p.price > 0 for p in self.periods)
+
+    def own_price_at(self, local: datetime, day_off: bool = False) -> float:
+        if day_off:
+            for p in self.periods:
+                if DAY_OFF in p.days and p.covers(local, day_off):
+                    return p.price
+        for p in self.periods:
+            if p.covers(local, day_off):
+                return p.price
+        return self.price
 
     def price_at(self, local: datetime) -> float:
-        if self.night_price is not None and in_window(self.night_start_min, self.night_end_min, "all", local):
-            return self.night_price
-        return self.price
+        sensor, day_off = self.live(local) if self.live else (None, False)
+        return sensor if sensor is not None else self.own_price_at(local, day_off)
 
 
 @dataclass

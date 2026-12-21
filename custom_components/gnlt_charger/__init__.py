@@ -28,12 +28,8 @@ from .const import (
     CONF_AUTO_START,
     CONF_IDENTITY,
     CONF_METER_INTERVAL,
-    CONF_NIGHT_END,
-    CONF_NIGHT_PRICE,
-    CONF_NIGHT_START,
     CONF_PORT,
     CONF_PRESET,
-    CONF_PRICE,
     CONF_RESUME,
     CONF_SCHEDULE,
     CONF_SCHEDULE_DAYS,
@@ -41,8 +37,6 @@ from .const import (
     CONF_SCHEDULE_START,
     CONF_SCHEDULE_STOP,
     DEFAULT_METER_INTERVAL,
-    DEFAULT_NIGHT_END,
-    DEFAULT_NIGHT_START,
     DEFAULT_PORT,
     DEFAULT_PRESET,
     DEFAULT_SCHEDULE_END,
@@ -52,7 +46,8 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .logic import Schedule, Tariff, model_name
+from .logic import Schedule, model_name
+from .pricing import bind, migrate_options, minutes, tariff_from_options
 from .protocol import preset_max_current, preset_phases
 from .server import OcppServer
 
@@ -71,20 +66,22 @@ class DomainData:
     entries: int = 0
 
 
-def minutes(value: Any, default: str) -> int:
-    """"23:00" or "23:00:00" -> 1380."""
-    text = str(value or default)
-    try:
-        hh, mm = (int(x) for x in text.split(":")[:2])
-    except ValueError:
-        hh, mm = (int(x) for x in default.split(":"))
-    return (hh % 24) * 60 + mm % 60
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version > 1:
+        return False  # from a newer version of the integration
+    if entry.minor_version < 2:
+        # 1.2: the night price became a price period (same prices, see migrate_options).
+        hass.config_entries.async_update_entry(
+            entry, data=migrate_options(entry.data), options=migrate_options(entry.options), minor_version=2
+        )
+    return True
 
 
-def settings_from_entry(entry: ConfigEntry) -> ChargerSettings:
+def settings_from_entry(entry: ConfigEntry, hass: HomeAssistant | None = None) -> ChargerSettings:
+    """``hass``: the price follows its sensors (price, Workday) if the owner chose them."""
     opts = {**entry.data, **entry.options}
     preset = str(opts.get(CONF_PRESET, DEFAULT_PRESET))
-    night_price = opts.get(CONF_NIGHT_PRICE)
+    tariff = tariff_from_options(opts)
     return ChargerSettings(
         schedule=Schedule(
             enabled=bool(opts.get(CONF_SCHEDULE, False)),
@@ -93,12 +90,7 @@ def settings_from_entry(entry: ConfigEntry) -> ChargerSettings:
             days=str(opts.get(CONF_SCHEDULE_DAYS, "all")),
             stop_at_end=bool(opts.get(CONF_SCHEDULE_STOP, False)),
         ),
-        tariff=Tariff(
-            price=float(opts.get(CONF_PRICE) or 0.0),
-            night_price=None if night_price in (None, "") else float(night_price),
-            night_start_min=minutes(opts.get(CONF_NIGHT_START), DEFAULT_NIGHT_START),
-            night_end_min=minutes(opts.get(CONF_NIGHT_END), DEFAULT_NIGHT_END),
-        ),
+        tariff=bind(hass, tariff) if hass is not None else tariff,
         max_current_a=preset_max_current(preset) or 16,
         phases=preset_phases(preset),
         auto_start=bool(opts.get(CONF_AUTO_START, False)),
@@ -203,7 +195,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool
     # Read before the count below: a bad value fails setup, and Home Assistant
     # never unloads an entry whose setup failed, so the count would stay up.
     identity = entry.data[CONF_IDENTITY]
-    settings = settings_from_entry(entry)
+    settings = settings_from_entry(entry, hass)
     async with _lock(hass):
         try:
             data = await _ensure_server_locked(hass, port)
@@ -275,7 +267,7 @@ def _device_info_updater(hass: HomeAssistant, entry: ConfigEntry, charger: Charg
 
 
 async def _options_updated(hass: HomeAssistant, entry: GnltConfigEntry) -> None:
-    entry.runtime_data.adopt(settings_from_entry(entry))
+    entry.runtime_data.adopt(settings_from_entry(entry, hass))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: GnltConfigEntry) -> bool:

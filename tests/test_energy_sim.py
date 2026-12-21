@@ -10,7 +10,7 @@ from sim import Bench, FakeStation, fast, meter, ts
 
 from gnlt_charger import charger as charger_mod
 from gnlt_charger.charger import ChargerSettings
-from gnlt_charger.logic import Tariff
+from gnlt_charger.logic import WEEKDAYS, PricePeriod, Tariff
 
 THREE = {"L1": 16.0, "L2": 16.0, "L3": 16.0}
 BOOT = {"chargePointModel": "Home OCPP", "chargePointVendor": "AEFA", "firmwareVersion": "SW:A3B_2.7-HW:B07_0.4"}
@@ -141,7 +141,8 @@ def test_correction_belongs_to_the_day_and_price_of_its_reading(edge, monkeypatc
     monkeypatch.setattr(charger_mod, "_now", lambda: clock["t"])
 
     async def go():
-        settings = ChargerSettings(max_current_a=16, phases=3, tariff=Tariff(price=1.0, night_price=0.5))
+        night = PricePeriod(WEEKDAYS, 23 * 60, 7 * 60, 0.5)
+        settings = ChargerSettings(max_current_a=16, phases=3, tariff=Tariff(price=1.0, periods=(night,)))
         bench = Bench(settings=settings)
         c, st = await bench.__aenter__()
         try:
