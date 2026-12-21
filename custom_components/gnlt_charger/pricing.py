@@ -206,7 +206,8 @@ def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
     * Price sensor without a value (unknown after a restart, a broken
       integration): its last good value, kept across changes of the options;
       none yet, or a number in a wrong unit - the base price and the periods.
-    * Workday sensor: it tells about TODAY only, so every day it was seen is
+    * Workday sensor: it tells about the day it was last written (today,
+      once Workday has updated at midnight), so every day it was seen is
       remembered - a late final reading of the charge is priced by its own day
       (not across a restart of Home Assistant: then a weekday).
     """
@@ -229,7 +230,10 @@ def live_inputs(hass: HomeAssistant, tariff: Tariff) -> LiveInputs | None:
             state = hass.states.get(tariff.workday_entity)
             today = datetime.now(local.tzinfo).date()
             if state is not None and state.state in (STATE_ON, STATE_OFF):
-                days_off[today] = state.state == STATE_OFF
+                # The state tells about the day it was last written (Workday writes
+                # at 00:00): just before that write it is still yesterday's.
+                seen = getattr(state, "last_reported", None) or state.last_updated
+                days_off[min(today, seen.astimezone(local.tzinfo).date())] = state.state == STATE_OFF
                 for old in [d for d in days_off if d < today - timedelta(days=7)]:
                     del days_off[old]
             day_off = days_off.get(local.date(), False)

@@ -4,7 +4,7 @@ options forms that edit them."""
 
 import asyncio
 import tempfile
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType, SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -123,9 +123,10 @@ def test_clash_only_for_different_prices_on_shared_days_and_minutes():
 
 
 class State:
-    def __init__(self, state, unit=None):
+    def __init__(self, state, unit=None, reported=None):
         self.state = state
         self.attributes = {"unit_of_measurement": unit} if unit else {}
+        self.last_reported = reported or datetime.now(UTC)
 
 
 class States(dict):
@@ -297,6 +298,22 @@ def test_price_box_takes_prices_of_any_currency(price):
     from gnlt_charger.price_flow import PRICE_BOX
 
     assert PRICE_BOX(price) == price
+
+
+def test_workday_state_of_yesterday_is_not_taken_for_today_at_midnight():
+    # Workday updates at 00:00; a price asked a moment before that sees yesterday's state
+    hass = FakeHass()
+    tariff = bind(hass, tariff_from_options({
+        "price": 1.0, "workday_entity": "binary_sensor.workday",
+        "price_periods": [{"days": ["off"], "start": "00:00", "end": "00:00", "price": 0.3}],
+    }))
+    midnight = datetime.now(WAW).replace(hour=0, minute=0, second=0, microsecond=0)
+    hass.states["binary_sensor.workday"] = State("off", reported=midnight - timedelta(seconds=1))
+    assert tariff.price_at(midnight) == 1.0  # today not known yet: a weekday
+    assert tariff.price_at(midnight - timedelta(minutes=5)) == 0.3  # yesterday was a day off
+    hass.states["binary_sensor.workday"] = State("on", reported=midnight)
+    assert tariff.price_at(midnight) == 1.0
+    assert tariff.price_at(midnight - timedelta(minutes=5)) == 0.3
 
 
 def test_workday_sensor_is_remembered_for_its_day():
