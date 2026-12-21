@@ -30,7 +30,7 @@ switching.
 
 - Start and stop charging, current limit (can be changed during charging)
 - Power and apparent power (U×I), current, voltage, energy of the charge; total energy — for the Home Assistant Energy dashboard
-- Charging schedule, electricity price (single or two-rate tariff), cost of charging, totals for the day and the month
+- Charging schedule, electricity price (any tariff: price periods by day and time, public holidays, or a price sensor), cost of charging, totals for the day and the month
 - Warnings: "The car did not start charging", "Charging started by the charger itself", "Connector out of service",
   "The charger stopped charging" - with the likely cause
 - How many phases are charging the car right now
@@ -219,7 +219,7 @@ charging after a stop command (firmware older than 3.1).
 state of charge, and Bluetooth set-up while ModBus is on.
 
 **Poll interval.** Home Assistant reads the charger every 10 seconds. To change it: **Settings** → **Devices &
-services** → **GNLT EV Charger** → the ModBus entry → **Configure** → "How often Home Assistant reads the charger,
+services** → **GNLT EV Charger** → the ModBus entry → **Configure** → **Charger** → "How often Home Assistant reads the charger,
 seconds".
 
 **Switching between OCPP and ModBus.** One charger can have two entries: an OCPP entry and a ModBus entry. The entry
@@ -271,6 +271,26 @@ currents × 230 V.
 If the grid meter stops sending values, the site does what is set in "When the grid meter fails".
 
 If Home Assistant or the network stops, each charger keeps its last current; the circuit breaker of the installation remains the protection.
+
+## Electricity price
+
+**Settings** → **Devices & services** → **GNLT EV Charger** → **Configure** (⚙) → **Electricity price** and **Price periods**.
+Prices are per 1 kWh, in the currency of Home Assistant.
+
+- **Base price** — applies whenever no price period does. 0 and no periods: the cost is not calculated.
+- **Price periods** — any number: days of the week, time from–until, price. Times belong to each chosen day:
+  "22:00–06:00" on Monday means Monday before 06:00 and Monday from 22:00. The same time in both fields — the whole day.
+  Periods with different prices must not overlap.
+- **Days off** — a period can apply on public holidays. Add the
+  [Workday](https://www.home-assistant.io/integrations/workday/) integration for your country and choose its sensor in
+  **Electricity price**; on the days it marks as days off, periods with "Days off" come first.
+- **Price from a sensor** — if Home Assistant already has the current price (an integration of your supplier, spot
+  prices or your own template), choose that sensor; the base price and the periods are then not used.
+- Every portion of energy is priced at the moment it is delivered: a charge that runs from one period into another is
+  paid at both prices.
+
+Example — a tariff with cheaper hours at midday, at night and on days off: base price = the day price; periods
+Monday–Friday 13:00–15:00, Monday–Friday 22:00–06:00 and Saturday, Sunday, Days off 00:00–00:00 with the cheaper price.
 
 ## Good to know
 
