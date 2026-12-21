@@ -219,21 +219,21 @@
       },
       "price": {
         "title": "Cena energii elektrycznej",
-        "description": "Ceny podane są za 1 kWh, w walucie ustawionej w Home Assistant ({currency}). Różne ceny o różnych porach ustawia się w „Okresach cenowych”.",
+        "description": "Ceny podane są za 1 kWh, w walucie ustawionej w Home Assistant ({currency}). Różne ceny o różnych porach ustawia się w sekcji „Okresy cenowe”.",
         "data": {
           "price": "Cena podstawowa",
           "price_entity": "Cena z czujnika",
-          "workday_entity": "Czujnik dni roboczych"
+          "workday_entity": "Czujnik Workday"
         },
         "data_description": {
-          "price": "Obowiązuje zawsze, gdy nie obowiązuje żaden okres cenowy. 0 i brak okresów — koszt nie jest obliczany.",
-          "price_entity": "Opcjonalnie. Czujnik z bieżącą ceną 1 kWh, np. z integracji Twojego sprzedawcy energii lub z cenami giełdowymi. Po jego wybraniu cena jest pobierana z czujnika. Dopóki czujnik nie ma jeszcze wartości (np. tuż po ponownym uruchomieniu), obowiązują cena podstawowa i okresy.",
-          "workday_entity": "Opcjonalnie. Czujnik integracji Workday: w dni, które oznacza jako wolne (weekendy, święta Twojego kraju), obowiązują okresy z „Dniami wolnymi”."
+          "price": "Obowiązuje zawsze, gdy nie działa żaden okres cenowy. Przy cenie 0 i braku okresów koszt nie jest obliczany.",
+          "price_entity": "Opcjonalnie. Czujnik z bieżącą ceną 1 kWh, np. z integracji Twojego sprzedawcy energii lub z integracji cen giełdowych (spot). Po jego wybraniu cena jest pobierana z czujnika. Dopóki czujnik nie ma jeszcze wartości (np. tuż po ponownym uruchomieniu), obowiązują cena podstawowa i okresy.",
+          "workday_entity": "Opcjonalnie. Czujnik integracji Workday: w dni, które oznacza jako wolne (weekendy, święta Twojego kraju), obowiązują okresy z opcją „Dni wolne”."
         }
       },
       "periods": {
         "title": "Okresy cenowe",
-        "description": "{periods}\n\nOkres ustala swoją cenę w wybrane dni między dwiema godzinami. W pozostałym czasie obowiązuje cena podstawowa.",
+        "description": "{periods}\n\nOkres to cena obowiązująca w wybrane dni w podanych godzinach. W pozostałym czasie obowiązuje cena podstawowa.",
         "menu_options": {
           "period_add": "Dodaj okres",
           "period_pick": "Zmień lub usuń okres",
@@ -257,7 +257,7 @@
           "delete": "Usuń ten okres"
         },
         "data_description": {
-          "days": "W dzień wolny według czujnika dni roboczych najpierw obowiązują okresy z „Dniami wolnymi”."
+          "days": "W dni wolne według czujnika Workday pierwszeństwo mają okresy z opcją „Dni wolne”."
         }
       },
       "modbus": {
@@ -340,10 +340,10 @@
       "site_grid_same": "Wybierz inny czujnik dla każdej fazy.",
       "site_power_same": "Moc sieci i moc PV muszą pochodzić z różnych czujników.",
       "period_no_days": "Wybierz co najmniej jeden dzień.",
-      "period_no_workday": "„Dni wolne” wymagają czujnika dni roboczych: najpierw wybierz go w „Cenie energii elektrycznej”.",
+      "period_no_workday": "„Dni wolne” wymagają czujnika Workday: najpierw wybierz go w sekcji „Cena energii elektrycznej”.",
       "period_clash": "Pokrywa się z okresem o innej cenie: {other}. Zmień godziny lub dni.",
       "price_minor_unit": "Czujnik podaje cenę w {unit}. Potrzebna jest cena w głównej jednostce waluty, np. {currency}/kWh: przełącz na nią integrację z cenami lub użyj czujnika szablonu.",
-      "workday_in_use": "Z tego czujnika korzystają okresy cenowe z „Dniami wolnymi”: najpierw je zmień lub usuń."
+      "workday_in_use": "Z tego czujnika korzystają okresy cenowe z opcją „Dni wolne”: najpierw je zmień lub usuń."
     }
   },
   "selector": {

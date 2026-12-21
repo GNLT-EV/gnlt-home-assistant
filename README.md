@@ -283,7 +283,7 @@ Prices are per 1 kWh, in the currency of Home Assistant.
   Periods with different prices must not overlap.
 - **Days off** — a period can apply on public holidays. Add the
   [Workday](https://www.home-assistant.io/integrations/workday/) integration for your country and choose its sensor in
-  **Electricity price**; on the days it marks as days off, periods with "Days off" come first.
+  **Electricity price**; on the days it marks as days off, periods with "Days off" take precedence.
 - **Price from a sensor** — if Home Assistant already has the current price (an integration of your supplier, spot
   prices or your own template), choose that sensor; the price is then taken from it. While the sensor has no value yet (for example just after a restart),
   the base price and the periods apply. The sensor must give the price in the main currency unit (for example PLN/kWh,
