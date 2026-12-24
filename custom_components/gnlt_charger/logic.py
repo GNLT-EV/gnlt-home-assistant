@@ -347,14 +347,18 @@ class ChargeLedger:
         return self._publish(r, at)
 
     def stop(
-        self, meter_stop: float | None, number: int | None, at: datetime, raw: str | None = None
+        self, meter_stop: float | None, number: int | None, at: datetime, raw: str | None = None,
+        rid: int | None = None,
     ) -> tuple[list[Delta], ChargeRecord | None]:
         """StopTransaction. Returns the deltas and the charge it closed (None
         when it could not be matched - then nothing changed); how it was taken
         is in ``last_stop``. ``raw`` is the timestamp string of the frame: a
         retry carries the same string even when the time was replaced (clock
         ahead)."""
-        r = self._match_stop(meter_stop, number, at, raw)
+        # ``rid``: the caller knows the charge (see Charger._held_prev).
+        r = next((x for x in self.records if x.rid == rid), None) if rid is not None else None
+        if r is None:
+            r = self._match_stop(meter_stop, number, at, raw)
         if r is None:
             return [], None
         if r.final is not None and not r.open:
