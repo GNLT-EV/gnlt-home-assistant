@@ -245,6 +245,11 @@ class Charger:
         # None until the first tick: a Home Assistant restart inside an open window
         # is not the window opening.
         self._schedule_was_open: bool | None = None
+        # The transaction that ran when the HA window closed with "stop at
+        # end" (3.14), and whether the charger has since sent meter values of
+        # that very transaction: only then is the stop sent again.
+        self._stop_due_tx: int | None = None
+        self._stop_due_seen = False
         self.last_meter_at: datetime | None = None
 
         self._pending: dict[str, asyncio.Future[Any]] = {}
@@ -970,15 +975,27 @@ class Charger:
         schedule = self.settings.schedule
         is_open = schedule.active(local)
         was_open, self._schedule_was_open = self._schedule_was_open, is_open
-        if not self.adopted or not self.connected:
-            return
+        stop_at_end = schedule.enabled and schedule.stop_at_end
         # The charger's own charge paused by itself (SuspendedEVSE) is still a
         # charge: no start into it (time audit, 04.10.2026).
         # A charge the charger ended but still holds (held_after_charge) is not
         # a running one: no stop at the window end, a start at its opening.
         held = self.held_after_charge
         charging = (self.tx_id is not None and not held) or self.status == "Charging" or self._own_charge_open
-        if charging and was_open and not is_open and schedule.enabled and schedule.stop_at_end:
+        if charging and was_open and not is_open and stop_at_end and self.tx_id is not None:
+            self._stop_due_tx, self._stop_due_seen = self.tx_id, False
+        if is_open or not stop_at_end or self.tx_id != self._stop_due_tx:
+            self._stop_due_tx = None  # window again, schedule off, closed or another charge
+        if not self.adopted or not self.connected:
+            return
+        again = self._stop_due_tx is not None and self._stop_due_seen
+        if charging and ((was_open and not is_open and stop_at_end) or again):
+            # At the window end, and again at a later tick when the charger
+            # still sends meter values of that same transaction: a stop lost with
+            # the link (stand 24.12.2026 11:43, station back Charging after 22 s)
+            # is sent again. Any other charge (started after the window, or the
+            # charger's own without a number) is left alone.
+            self._stop_due_seen = False
             _LOGGER.info("%s: schedule window closed, stopping", self.identity)
             try:
                 await self.stop()
@@ -1018,6 +1035,8 @@ class Charger:
         number = p.get("transactionId")
         if isinstance(number, int) and not isinstance(number, bool):
             self.station_tx_id = number
+            if number == self._stop_due_tx:
+                self._stop_due_seen = True
         self.last_meter_at = _now()
         self._persist()
         return {}, None
