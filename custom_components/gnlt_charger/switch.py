@@ -47,9 +47,10 @@ class ChargingSwitch(GnltEntity, SwitchEntity):
     def is_on(self) -> bool:
         # An empty session (the car did not take the charge) stays open on the
         # charger until the cable is re-plugged, but nothing is charging: "on"
-        # would read as "it is charging".
+        # would read as "it is charging". The same for a charge the charger
+        # ended but still holds (Finishing / Reserved, no StopTransaction).
         c = self.charger
-        return c.status == "Charging" or (c.tx_id is not None and not c.empty_session)
+        return c.status == "Charging" or (c.tx_id is not None and not c.empty_session and not c.held_after_charge)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await run_command(self.charger.start())

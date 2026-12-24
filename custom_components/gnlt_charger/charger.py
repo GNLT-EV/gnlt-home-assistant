@@ -107,6 +107,16 @@ EMPTY_SESSION_STATUSES = frozenset({"Preparing", "Finishing"})
 METER_STALE_S = 90
 # One charge, whether current flows or the car or the charger paused it.
 ACTIVE_STATUSES = ("Charging", "SuspendedEV", "SuspendedEVSE")
+# The charger ended a real charge but sent no StopTransaction and kept the
+# transaction: the connector went Finishing, then Reserved (A3C_2.7, its own
+# schedule; customer log 23.12.2026). In these statuses it refuses a stop by
+# that number - as it does for any session in Finishing, so the refusal does
+# not prove the transaction is gone: after a reboot the same charger charged on
+# under the same number (22.12.2026). The session stays open; it is only not
+# taken for a running charge (see held_after_charge).
+# Preparing too: a session the charger held went from Finishing to
+# Preparing after a long idle (see _watch_start).
+HELD_STATUSES = ("Finishing", "Reserved", "Preparing")
 # After StopTransaction the charger normally reports the new status within a
 # second. After an emergency stop (over current, 04.10.2026) it reported
 # nothing: Home Assistant showed "Charging" at 0 kW for minutes, until the
@@ -253,9 +263,14 @@ class Charger:
         # StopTransaction came with a number other than the open one; the
         # session is closed by the status that follows (see _on_StopTransaction).
         self._foreign_stop = False
+        # (number, rid) of the held charge a new StartTransaction ended: its
+        # own StopTransaction may still come after the next start.
+        self._held_prev: tuple[int, int] | None = None
         # The open session reached Charging at least once: it is not "empty",
         # even at 0 Wh (a short charge stays under the 10 Wh meter step).
         self._tx_charged = False
+        # Monotonic end of the start phase of the open transaction (see starting).
+        self._start_until = 0.0
         # Reserved / Unavailable / Faulted say nothing about the cable: the
         # cable sensor keeps its last known state through them. Unknown until
         # the first status: a False here showed "unplugged" for a few seconds
@@ -297,6 +312,26 @@ class Charger:
     def charging_without_session(self) -> bool:
         """The charger charges but has no transaction we could address."""
         return self.status == "Charging" and self.tx_id is None and not self._stop_pending_status
+
+    @property
+    def held_after_charge(self) -> bool:
+        """The open session has energy and the charger now reports Finishing,
+        Reserved or Preparing without a StopTransaction (see HELD_STATUSES). Nothing flows;
+        the charger still holds the number. Not a start the car did not take:
+        that session has no energy and keeps its own handling."""
+        return (
+            self.tx_id is not None
+            and self.status in HELD_STATUSES
+            and not self.empty_session
+            and not self.starting
+        )
+
+    @property
+    def starting(self) -> bool:
+        """The open transaction has not reached Charging yet and is younger
+        than EMPTY_SESSION_S: Preparing / Finishing are its start, not its end.
+        Not kept through a restart of Home Assistant."""
+        return not self._tx_charged and time.monotonic() < self._start_until
 
     @property
     def cable_connected(self) -> bool | None:
@@ -590,6 +625,11 @@ class Charger:
         if status != self.status:
             self.previous_status = self.status
             self.status = status
+            if self.held_after_charge:
+                _LOGGER.warning(
+                    "%s: status %s, no StopTransaction for charge %s - the charger keeps its number",
+                    self.identity, status, self.tx_id,
+                )
             if self.previous_status is None and status in ACTIVE_STATUSES and self.tx_id is None:
                 # Home Assistant started in the middle of the charger's own
                 # charge (Charging or a pause): the same charge, not a new one.
@@ -675,6 +715,16 @@ class Charger:
         self._notify()
 
     def _on_StartTransaction(self, p: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        if self.held_after_charge:
+            # A new charge while the charger still held the previous one: that
+            # one is over. Shown as the last charge, ended at its last reading;
+            # a late StopTransaction still corrects its energy.
+            record = self.energy.open_record
+            held_prev = (self.tx_id, record.rid) if record and self.tx_id is not None else None
+            self._finish_session((parse_ts(record.last_at) if record else None) or _now(), record)
+        else:
+            held_prev = None
+        self._held_prev = held_prev
         self._tx_counter += 1
         tx = self._tx_counter
         self.tx_id = tx
@@ -691,6 +741,7 @@ class Charger:
         self.pending_resume = False
         self.empty_session = False
         self._tx_charged = False
+        self._start_until = time.monotonic() + EMPTY_SESSION_S
         self._foreign_stop = False
         self._persist()
         return {"idTagInfo": {"status": "Accepted"}, "transactionId": tx}, self._watch_start(tx)
@@ -762,7 +813,18 @@ class Charger:
         # the readings; a stop that fits two charges changes nothing. The
         # session follows the ledger's decision (one judge, not two).
         raw = p.get("timestamp") if isinstance(p.get("timestamp"), str) else None
-        deltas, record = self.energy.stop(stop_wh, number, at, raw)
+        rid = None
+        if self._held_prev is not None and number == self._held_prev[0] and stop_wh is not None:
+            # A stop by the number of the held charge after the next start:
+            # its figure is nearer to the held charge - that charge's own end;
+            # nearer to the running one - the charger runs it under the old
+            # number (left to the ledger as before).
+            held_r = next((r for r in self.energy.records if r.rid == self._held_prev[1]), None)
+            open_r = self.energy.open_record
+            if held_r is not None and (open_r is None or abs(stop_wh - held_r.peak) < abs(stop_wh - open_r.peak)):
+                rid = held_r.rid
+            self._held_prev = None
+        deltas, record = self.energy.stop(stop_wh, number, at, raw, rid=rid)
         self._count_all(deltas)
         if record is not None and self.last_session and self.last_session.get("rid") == record.rid:
             # A late final figure of a charge already shown as the last one.
@@ -912,7 +974,10 @@ class Charger:
             return
         # The charger's own charge paused by itself (SuspendedEVSE) is still a
         # charge: no start into it (time audit, 04.10.2026).
-        charging = self.tx_id is not None or self.status == "Charging" or self._own_charge_open
+        # A charge the charger ended but still holds (held_after_charge) is not
+        # a running one: no stop at the window end, a start at its opening.
+        held = self.held_after_charge
+        charging = (self.tx_id is not None and not held) or self.status == "Charging" or self._own_charge_open
         if charging and was_open and not is_open and schedule.enabled and schedule.stop_at_end:
             _LOGGER.info("%s: schedule window closed, stopping", self.identity)
             try:
@@ -920,7 +985,10 @@ class Charger:
             except ChargerError as err:
                 _LOGGER.info("%s: stop at window end failed: %s", self.identity, err)
             return
-        if is_open and was_open is False and not charging and self.status == "Finishing" and self.cable_connected:
+        if (
+            is_open and was_open is False and not charging
+            and self.status in HELD_STATUSES and (self.cable_connected or held)
+        ):
             # The window has just opened and the cable stayed in the car after
             # an earlier charge. plugged_idle() refuses this Finishing (it would
             # wake a full car every three minutes), so the schedule never
@@ -928,6 +996,11 @@ class Charger:
             # 25.09.2026, 19:48). Once, at the opening only - the same rule as
             # the GNLT platform. A car that sleeps and
             # takes nothing is caught by _watch_start.
+            # Reserved: the charger waits for its own schedule; a start from it
+            # was accepted (EVB bench 25.09.2026). The cable sensor does not
+            # change in Reserved; a held charge means the cable is still in
+            # (Available would have closed it), also after a restart of
+            # Home Assistant, when the sensor is still unknown.
             await self._auto_start()
             return
         if is_open and not charging and plugged_idle(self.status, self.previous_status):
@@ -1162,7 +1235,11 @@ class Charger:
         # A fault first: after an emergency stop the charge may still look open.
         if self.status == "Faulted":
             raise ChargerError("faulted", self.vendor_error or self.error_code or "-")
-        if self.status == "Charging" or (self.tx_id is not None and not self.empty_session):
+        # A charge the charger ended but still holds: the start IS sent - the
+        # charger decides (0.2.11 refused it here, and the schedule never
+        # started again until a reboot of the charger, 22-23.12.2026).
+        held = self.held_after_charge
+        if self.status == "Charging" or (self.tx_id is not None and not self.empty_session and not held):
             raise ChargerError("already_charging")
         if self.status == "Unavailable":
             raise ChargerError("unavailable")
@@ -1181,7 +1258,7 @@ class Charger:
         if res.get("status") != "Accepted":
             # With the cable in, a refusal is usually a car that fell asleep
             # (26.09.2026): say how to wake it rather than just "rejected".
-            raise ChargerError("start_rejected" if self.cable_connected else "rejected", str(res.get("status")))
+            raise ChargerError("start_rejected" if self.cable_connected or held else "rejected", str(res.get("status")))
 
     async def _auto_start(self) -> None:
         if time.monotonic() - self._last_auto_start < AUTO_START_COOLDOWN_S:
@@ -1209,6 +1286,11 @@ class Charger:
             raise ChargerError("no_session")
         res = await self.call("RemoteStopTransaction", {"transactionId": tx})
         if res.get("status") != "Accepted":
+            if self.held_after_charge:
+                # Nothing flows: the charger ended this charge and refuses a
+                # stop by the number it keeps (see HELD_STATUSES). Not an error.
+                _LOGGER.info("%s: stop of held charge %s refused - nothing is charging", self.identity, tx)
+                return
             raise ChargerError("no_session" if self.tx_id is None else "rejected", str(res.get("status")))
 
     async def force_stop(self) -> None:
