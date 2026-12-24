@@ -262,8 +262,10 @@ def test_one_firmware_2_7_statement_in_the_modbus_flow():
         assert "3.1" in model and "2.7" in model and "A3C_2.7" not in model, lang  # firmware note (release 0.3.0)
 
 
-def test_release_version_0_3_0b1():
-    """First a GitHub pre-release: 0.3.0b1 (PEP 440 beta form, valid for
-    AwesomeVersion/HA); ModBus and the DLM site (beta)."""
+def test_release_version_0_3_0b2():
+    """GitHub pre-release 0.3.0b2 (PEP 440 beta form, valid for
+    AwesomeVersion/HA): beta 1 + electricity price periods, the charge the
+    charger ended but still holds (3.13), the stop at the window end sent
+    again (3.14)."""
     manifest = json.load(open(os.path.join(COMPONENT_DIR, "manifest.json"), encoding="utf-8"))
-    assert manifest["version"] == "0.3.0b1"
+    assert manifest["version"] == "0.3.0b2"
